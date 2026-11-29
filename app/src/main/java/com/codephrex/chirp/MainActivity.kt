@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -83,7 +86,16 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.fillMaxSize().systemBarsPadding()) {
                     Text("Chirp! Orb Laboratory", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
-                    Text(audioStatus, modifier = Modifier.padding(horizontal = 16.dp))
+                    Text(audioStatus, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
+                    if (supported && failure == null) {
+                        Button(
+                            onClick = { if (held) endPreview() else beginPreview() },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            enabled = failure == null
+                        ) {
+                            Text(if (held) "Stop local audio preview" else "Start local audio preview")
+                        }
+                    }
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
                     } else {
