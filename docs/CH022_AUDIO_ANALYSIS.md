@@ -1,0 +1,2 @@
+# CH-022 PCM analysis
+2026-11-29: Added bounded mono PCM16 RMS and windowed frequency probes with silence, DC and tone tests. This is a pure analysis component, not microphone capture or transmission. Next: permission-gated AudioRecord worker, lifecycle cancellation, renderer frame mapping and device QA. Stacked on CH-021 to preserve the combined optical baseline; no merge before parent visual acceptance and required CI. Original artwork remains outstanding; no physical validation claimed.
