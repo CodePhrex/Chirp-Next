@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
     private var renderer: LiquidRenderer? = null
     private val mic by lazy { MicCapture(applicationContext) }
     private var held by mutableStateOf(false)
+    private var previewGeneration = 0L
     private var audioStatus by mutableStateOf("Hold orb to preview local audio")
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         audioStatus = if (granted) "Permission granted; hold orb again" else "Microphone permission denied"
@@ -38,22 +39,30 @@ class MainActivity : ComponentActivity() {
             return
         }
         val target = renderer ?: return
+        val generation = ++previewGeneration
         held = true
         audioStatus = "Local microphone preview • not transmitting"
         if (!mic.start({ frame ->
             runOnUiThread {
-                if (held && resumed && renderer === target) {
+                if (generation == previewGeneration && held && resumed && renderer === target) {
                     target.audio = LiquidRenderer.Audio(frame.amplitude, frame.low, frame.mid, frame.high)
                 }
             }
         }, { reason ->
-            runOnUiThread { endPreview(); audioStatus = reason }
+            runOnUiThread {
+                if (generation == previewGeneration && held && !isDestroyed) {
+                    endPreview()
+                    audioStatus = reason
+                }
+            }
         })) {
             endPreview()
+            audioStatus = "Microphone busy; release and try again"
         }
     }
 
     private fun endPreview() {
+        ++previewGeneration
         held = false
         mic.stop()
         renderer?.audio = LiquidRenderer.Audio()
