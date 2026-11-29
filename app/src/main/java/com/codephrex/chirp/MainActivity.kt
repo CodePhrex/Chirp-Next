@@ -1,5 +1,10 @@
 package com.codephrex.chirp
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.view.MotionEvent
+import androidx.activity.result.contract.ActivityResultContracts
+import com.codephrex.chirp.orb.MicCapture
 import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLSurfaceView
@@ -18,6 +23,42 @@ import com.codephrex.chirp.orb.LiquidRenderer
 class MainActivity : ComponentActivity() {
     private var surface: GLSurfaceView? = null
     private var resumed = false
+    private var renderer: LiquidRenderer? = null
+    private val mic by lazy { MicCapture(applicationContext) }
+    private var held by mutableStateOf(false)
+    private var audioStatus by mutableStateOf("Hold orb to preview local audio")
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        audioStatus = if (granted) "Permission granted; hold orb again" else "Microphone permission denied"
+    }
+
+    private fun beginPreview() {
+        if (!resumed || held || failure != null) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        val target = renderer ?: return
+        held = true
+        audioStatus = "Local microphone preview • not transmitting"
+        if (!mic.start({ frame ->
+            runOnUiThread {
+                if (held && resumed && renderer === target) {
+                    target.audio = LiquidRenderer.Audio(frame.amplitude, frame.low, frame.mid, frame.high)
+                }
+            }
+        }, { reason ->
+            runOnUiThread { endPreview(); audioStatus = reason }
+        })) {
+            endPreview()
+        }
+    }
+
+    private fun endPreview() {
+        held = false
+        mic.stop()
+        renderer?.audio = LiquidRenderer.Audio()
+        audioStatus = "Hold orb to preview local audio"
+    }
     private var failure by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.fillMaxSize().systemBarsPadding()) {
                     Text("Chirp! Orb Laboratory", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
-                    Text("GPU preview • audio and transmission not connected", modifier = Modifier.padding(horizontal = 16.dp))
+                    Text(audioStatus, modifier = Modifier.padding(horizontal = 16.dp))
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
                     } else {
@@ -43,9 +84,20 @@ class MainActivity : ComponentActivity() {
                                 GLSurfaceView(context).apply {
                                     setEGLContextClientVersion(3)
                                     setEGLConfigChooser(8, 8, 8, 8, 16, 0)
-                                    setRenderer(LiquidRenderer { reason ->
-                                        runOnUiThread { if (!isDestroyed) failure = reason }
-                                    })
+                                    val liquid = LiquidRenderer { reason ->
+                                        runOnUiThread { if (!isDestroyed) { endPreview(); failure = reason } }
+                                    }
+                                    renderer = liquid
+                                    setRenderer(liquid)
+                                    contentDescription = "Liquid orb local microphone preview"
+                                    setOnTouchListener { _, event ->
+                                        when (event.actionMasked) {
+                                            MotionEvent.ACTION_DOWN -> beginPreview()
+                                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL,
+                                            MotionEvent.ACTION_POINTER_UP -> endPreview()
+                                        }
+                                        true
+                                    }
                                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                                     surface = this
                                     if (!resumed) onPause()
@@ -69,11 +121,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        endPreview()
         surface?.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        endPreview()
+        renderer = null
         surface = null
         super.onDestroy()
     }
