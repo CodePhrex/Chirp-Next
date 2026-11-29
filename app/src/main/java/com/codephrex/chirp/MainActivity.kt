@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.codephrex.chirp.orb.LiquidRenderer
@@ -24,10 +25,15 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val supported = manager.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Text("Chirp! Orb Laboratory", style = MaterialTheme.typography.headlineSmall)
-                    Text("GPU preview • audio and transmission not connected")
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFF00D9FF), background = Color(0xFF020711),
+                surface = Color(0xFF020711), onBackground = Color(0xFFF2F7FF),
+                onSurface = Color(0xFFF2F7FF)
+            )) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                    Text("Chirp! Orb Laboratory", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
+                    Text("GPU preview • audio and transmission not connected", modifier = Modifier.padding(horizontal = 16.dp))
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
                     } else {
@@ -48,7 +54,8 @@ class MainActivity : ComponentActivity() {
                         )
                         failure?.let { Text("Renderer error: " + it, color = MaterialTheme.colorScheme.error) }
                     }
-                    Text("Visual fidelity and physical-device performance are not yet validated.")
+                    Text("Visual fidelity and physical-device performance are not yet validated.", modifier = Modifier.padding(16.dp))
+                }
                 }
             }
         }
