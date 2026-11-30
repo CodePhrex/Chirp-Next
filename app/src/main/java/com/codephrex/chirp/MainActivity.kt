@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.codephrex.chirp.orb.LiquidRenderer
+import com.codephrex.chirp.orb.OrbState
 
 class MainActivity : ComponentActivity() {
     private var surface: GLSurfaceView? = null
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
         val target = renderer ?: return
         val generation = ++previewGeneration
         held = true
+        target.visualState = OrbState.TRANSMITTING
         target.previewActive = true
         audioStatus = "Local microphone preview • not transmitting"
         if (!mic.start({ frame ->
@@ -56,11 +58,13 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (generation == previewGeneration && held && !isDestroyed) {
                     endPreview()
+                    renderer?.visualState = OrbState.ERROR
                     audioStatus = reason
                 }
             }
         })) {
             endPreview()
+            renderer?.visualState = OrbState.BUSY
             audioStatus = "Microphone busy; release and try again"
         }
     }
@@ -70,6 +74,7 @@ class MainActivity : ComponentActivity() {
         held = false
         mic.stop()
         renderer?.previewActive = false
+        renderer?.visualState = OrbState.IDLE
         renderer?.audio = LiquidRenderer.Audio()
         audioStatus = "Hold orb to preview local audio"
     }
