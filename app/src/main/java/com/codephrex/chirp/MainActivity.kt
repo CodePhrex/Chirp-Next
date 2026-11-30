@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
         val target = renderer ?: return
         val generation = ++previewGeneration
         held = true
+        target.previewActive = true
         audioStatus = "Local microphone preview • not transmitting"
         if (!mic.start({ frame ->
             runOnUiThread {
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
         ++previewGeneration
         held = false
         mic.stop()
+        renderer?.previewActive = false
         renderer?.audio = LiquidRenderer.Audio()
         audioStatus = "Hold orb to preview local audio"
     }

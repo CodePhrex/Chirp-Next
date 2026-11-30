@@ -13,6 +13,9 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     data class Audio(val amplitude: Float = 0f, val low: Float = 0f,
                      val mid: Float = 0f, val high: Float = 0f)
     @Volatile var audio = Audio()
+    @Volatile var visualState = OrbState.IDLE
+    private var localPreview = false
+    @Volatile var previewActive = false
     private var program = 0
     private val buffers = IntArray(2)
     private val vao = IntArray(1)
@@ -110,7 +113,9 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         GL.glUniform1f(uniforms.getValue("uAmplitude"), normalized(frame.amplitude))
         GL.glUniform3f(uniforms.getValue("uBands"), normalized(frame.low), normalized(frame.mid), normalized(frame.high))
         GL.glUniform3f(uniforms.getValue("uEye"), 0f, 0f, 4.5f)
-        GL.glUniform3f(uniforms.getValue("uTint"), 0f, 0.42f, 1f)
+        localPreview = previewActive
+        val tint = OrbPalette.tint(if (localPreview) OrbState.TRANSMITTING else visualState)
+        GL.glUniform3f(uniforms.getValue("uTint"), tint.r, tint.g, tint.b)
         GL.glBindVertexArray(vao[0])
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
         GL.glBindVertexArray(0)
