@@ -24,6 +24,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     private val view = FloatArray(16)
     private val mvp = FloatArray(16)
     private var start = 0L
+    private var motionTime = 0f
     private val uniforms = HashMap<String, Int>()
 
     private fun shader(type: Int, source: String): Int {
@@ -84,6 +85,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             GL.glClearColor(0.008f, 0.027f, 0.067f, 1f)
             check(GL.glGetError() == GL.GL_NO_ERROR) { "GPU initialization failed" }
             start = System.nanoTime()
+            motionTime = 0f
         } catch (e: Exception) {
             release()
             onFailure(e.message ?: "Renderer initialization failed")
@@ -109,12 +111,18 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         val frame = audio
         GL.glUseProgram(program)
         GL.glUniformMatrix4fv(uniforms.getValue("uMvp"), 1, false, mvp, 0)
-        GL.glUniform1f(uniforms.getValue("uTime"), ((System.nanoTime() - start) / 1e9).toFloat())
-        GL.glUniform1f(uniforms.getValue("uAmplitude"), normalized(frame.amplitude))
-        GL.glUniform3f(uniforms.getValue("uBands"), normalized(frame.low), normalized(frame.mid), normalized(frame.high))
+        val now = System.nanoTime()
+        val dt = ((now - start) / 1e9).toFloat().coerceIn(0f, .1f)
+        start = now
+        val state = if (previewActive) OrbState.TRANSMITTING else visualState
+        val motion = OrbMotion.envelope(state)
+        motionTime += dt * motion.speed
+        GL.glUniform1f(uniforms.getValue("uTime"), motionTime)
+        GL.glUniform1f(uniforms.getValue("uAmplitude"), normalized(frame.amplitude) * motion.audioGain)
+        GL.glUniform3f(uniforms.getValue("uBands"), normalized(frame.low) * motion.audioGain, normalized(frame.mid) * motion.audioGain, normalized(frame.high) * motion.audioGain)
         GL.glUniform3f(uniforms.getValue("uEye"), 0f, 0f, 4.5f)
         localPreview = previewActive
-        val tint = OrbPalette.tint(if (localPreview) OrbState.TRANSMITTING else visualState)
+        val tint = OrbPalette.tint(state)
         GL.glUniform3f(uniforms.getValue("uTint"), tint.r, tint.g, tint.b)
         GL.glBindVertexArray(vao[0])
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
