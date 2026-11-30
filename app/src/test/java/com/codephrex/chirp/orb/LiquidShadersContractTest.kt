@@ -33,4 +33,9 @@ class LiquidShadersContractTest {
             assertTrue("Missing optical stage: $token", source.contains(token))
         }
     }
+    @Test fun studioStripAvoidsUndefinedNegativeBasePow() {
+        val source = LiquidShaders.fragment
+        assertTrue(source.contains("stripOffset*stripOffset"))
+        assertTrue(!source.contains("pow(d.x+0.38"))
+    }
 }
