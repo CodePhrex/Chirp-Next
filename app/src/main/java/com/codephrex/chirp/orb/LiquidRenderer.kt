@@ -13,6 +13,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     data class Audio(val amplitude: Float = 0f, val low: Float = 0f,
                      val mid: Float = 0f, val high: Float = 0f)
     @Volatile var audio = Audio()
+    @Volatile var state = OrbState.IDLE
+    private var eyeDistance = 4.5f
     private var program = 0
     private val buffers = IntArray(2)
     private val vao = IntArray(1)
@@ -56,7 +58,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             val status = IntArray(1)
             GL.glGetProgramiv(program, GL.GL_LINK_STATUS, status, 0)
             check(status[0] != 0) { GL.glGetProgramInfoLog(program) }
-            for (name in listOf("uMvp", "uTime", "uAmplitude", "uBands", "uEye", "uTint")) {
+            for (name in listOf("uMvp", "uTime", "uAmplitude", "uBands", "uEye", "uTint", "uStateColor", "uActivity")) {
                 uniforms[name] = GL.glGetUniformLocation(program, name).also { check(it >= 0) }
             }
             val mesh = LiquidMesh.sphere()
@@ -95,7 +97,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         val aspect = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
         val scale = maxOf(1f, 1f / aspect)
         Matrix.perspectiveM(projection, 0, 40f, aspect, 0.1f, 30f)
-        Matrix.setLookAtM(view, 0, 0f, 0f, 4.5f * scale, 0f, 0f, 0f, 0f, 1f, 0f)
+        eyeDistance = 4.5f * scale
+        Matrix.setLookAtM(view, 0, 0f, 0f, eyeDistance, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(mvp, 0, projection, 0, view, 0)
     }
 
@@ -109,8 +112,27 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         GL.glUniform1f(uniforms.getValue("uTime"), ((System.nanoTime() - start) / 1e9).toFloat())
         GL.glUniform1f(uniforms.getValue("uAmplitude"), normalized(frame.amplitude))
         GL.glUniform3f(uniforms.getValue("uBands"), normalized(frame.low), normalized(frame.mid), normalized(frame.high))
-        GL.glUniform3f(uniforms.getValue("uEye"), 0f, 0f, 4.5f)
+        GL.glUniform3f(uniforms.getValue("uEye"), 0f, 0f, eyeDistance)
         GL.glUniform3f(uniforms.getValue("uTint"), 0f, 0.42f, 1f)
+        val current = state
+        val rgb = when(current) {
+            OrbState.IDLE -> 0x006CFF
+            OrbState.TRANSMITTING -> 0x00D9FF
+            OrbState.RECEIVING -> 0x9BDFFF
+            OrbState.CONNECTED -> 0x22C55E
+            OrbState.TRANSITION -> 0x8B5CF6
+            OrbState.BUSY -> 0xF59E0B
+            OrbState.DND -> 0x9333EA
+            OrbState.OFFLINE -> 0x64748B
+            OrbState.ERROR -> 0xEF4444
+        }
+        GL.glUniform3f(uniforms.getValue("uStateColor"), (rgb shr 16 and 255)/255f, (rgb shr 8 and 255)/255f, (rgb and 255)/255f)
+        GL.glUniform1f(uniforms.getValue("uActivity"), when(current) {
+            OrbState.OFFLINE -> 0.05f
+            OrbState.DND -> 0.25f
+            OrbState.TRANSMITTING, OrbState.RECEIVING -> 1f
+            else -> 0.65f
+        })
         GL.glBindVertexArray(vao[0])
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
         GL.glBindVertexArray(0)
