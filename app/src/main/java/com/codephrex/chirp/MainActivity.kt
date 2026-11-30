@@ -23,12 +23,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.codephrex.chirp.orb.LiquidRenderer
 import com.codephrex.chirp.orb.OrbState
+import com.codephrex.chirp.orb.AndroidOrbHaptics
 
 class MainActivity : ComponentActivity() {
     private var surface: GLSurfaceView? = null
     private var resumed = false
     private var renderer: LiquidRenderer? = null
     private val mic by lazy { MicCapture(applicationContext) }
+    private val haptics by lazy { AndroidOrbHaptics(applicationContext) }
+    private val preferences by lazy { getSharedPreferences("orb_preferences", MODE_PRIVATE) }
+    private var hapticsEnabled by mutableStateOf(true)
+    private var feedbackState = OrbState.IDLE
+
+    private fun feedback(next: OrbState) {
+        val previous = feedbackState
+        feedbackState = next
+        renderer?.visualState = next
+        haptics.transition(previous, next, resumed && hapticsEnabled)
+    }
+
     private var held by mutableStateOf(false)
     private var previewGeneration = 0L
     private var audioStatus by mutableStateOf("Hold orb to preview local audio")
@@ -45,7 +58,7 @@ class MainActivity : ComponentActivity() {
         val target = renderer ?: return
         val generation = ++previewGeneration
         held = true
-        target.visualState = OrbState.TRANSMITTING
+        feedback(OrbState.TRANSMITTING)
         target.previewActive = true
         audioStatus = "Local microphone preview • not transmitting"
         if (!mic.start({ frame ->
@@ -58,13 +71,13 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (generation == previewGeneration && held && !isDestroyed) {
                     endPreview()
-                    renderer?.visualState = OrbState.ERROR
+                    feedback(OrbState.ERROR)
                     audioStatus = reason
                 }
             }
         })) {
             endPreview()
-            renderer?.visualState = OrbState.BUSY
+            feedback(OrbState.BUSY)
             audioStatus = "Microphone busy; release and try again"
         }
     }
@@ -74,7 +87,7 @@ class MainActivity : ComponentActivity() {
         held = false
         mic.stop()
         renderer?.previewActive = false
-        renderer?.visualState = OrbState.IDLE
+        feedback(OrbState.IDLE)
         renderer?.audio = LiquidRenderer.Audio()
         audioStatus = "Hold orb to preview local audio"
     }
@@ -82,6 +95,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hapticsEnabled = preferences.getBoolean("haptics_enabled", true)
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val supported = manager.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
         setContent {
@@ -102,6 +116,14 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Text(if (held) "Stop local audio preview" else "Start local audio preview")
                         }
+                    }
+                    Row(Modifier.padding(horizontal = 16.dp)) {
+                        Text("Orb vibration", modifier = Modifier.weight(1f))
+                        Switch(checked = hapticsEnabled, onCheckedChange = {
+                            hapticsEnabled = it
+                            preferences.edit().putBoolean("haptics_enabled", it).apply()
+                            if (!it) haptics.cancel()
+                        })
                     }
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
@@ -150,6 +172,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         endPreview()
+        haptics.cancel()
         surface?.onPause()
         super.onPause()
     }
