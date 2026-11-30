@@ -21,10 +21,14 @@ internal class AndroidOrbHaptics(context: Context) {
         cancel()
         if (timings == null) return
         try {
-            vibrator?.takeIf { it.hasVibrator() }?.vibrate(
-                if (it.hasAmplitudeControl()) VibrationEffect.createWaveform(timings, OrbHapticIntensity.amplitudes(timings, intensity), -1)
-                else VibrationEffect.createWaveform(timings, -1)
-            )
+            vibrator?.takeIf { it.hasVibrator() }?.let { device ->
+                val effect = if (device.hasAmplitudeControl()) {
+                    VibrationEffect.createWaveform(timings, OrbHapticIntensity.amplitudes(timings, intensity), -1)
+                } else {
+                    VibrationEffect.createWaveform(timings, -1)
+                }
+                device.vibrate(effect)
+            }
         } catch (_: SecurityException) {
             // Haptics are optional; never interrupt microphone or rendering.
         }
