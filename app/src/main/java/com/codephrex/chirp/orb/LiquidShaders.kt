@@ -11,6 +11,7 @@ internal object LiquidShaders {
         uniform float uAmplitude;
         uniform vec3 uBands;
         out vec3 vSurface;
+        out vec3 vNormal;
         float radius(vec3 p) {
             float a = clamp(uAmplitude, 0.0, 1.0);
             vec3 bands = clamp(uBands, 0.0, 1.0);
@@ -21,7 +22,18 @@ internal object LiquidShaders {
                 + 0.015*bands.z*sin(17.0*p.y+4.0*uTime);
         }
         void main() {
-            vSurface = aPosition * radius(aPosition);
+            vec3 p = normalize(aPosition);
+            vec3 axis = abs(p.y) < 0.9 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0);
+            vec3 t = normalize(cross(axis,p));
+            vec3 b = cross(p,t);
+            float e = 0.002;
+            vec3 pt = normalize(p+e*t);
+            vec3 mt = normalize(p-e*t);
+            vec3 pb = normalize(p+e*b);
+            vec3 mb = normalize(p-e*b);
+            vNormal = normalize(cross(pt*radius(pt)-mt*radius(mt),
+                                       pb*radius(pb)-mb*radius(mb)));
+            vSurface = p * radius(p);
             gl_Position = uMvp * vec4(vSurface, 1.0);
         }
     """.trimIndent()
@@ -29,6 +41,7 @@ internal object LiquidShaders {
         #version 300 es
         precision highp float;
         in vec3 vSurface;
+        in vec3 vNormal;
         uniform vec3 uEye;
         uniform vec3 uTint;
         out vec4 fragColor;
@@ -36,13 +49,15 @@ internal object LiquidShaders {
         vec3 environment(vec3 d) {
             d = normalize(d);
             float key = pow(max(0.0, dot(d, normalize(vec3(-0.45,0.65,0.65)))), 12.0);
-            float strip = exp(-36.0*pow(d.x+0.38,2.0))*smoothstep(-0.15,0.65,d.y);
+            // GLSL pow is undefined for negative bases, even with exponent 2.0.
+            float stripOffset = d.x+0.38;
+            float strip = exp(-36.0*stripOffset*stripOffset)*smoothstep(-0.15,0.65,d.y);
             float fill = pow(max(0.0, dot(d, normalize(vec3(0.8,-0.35,0.45)))), 8.0);
             return vec3(0.015,0.045,0.11) + vec3(2.4,3.2,4.0)*key
                 + vec3(0.65,1.5,2.2)*strip + vec3(0.05,0.65,1.8)*fill;
         }
         void main() {
-            vec3 n = normalize(cross(dFdx(vSurface), dFdy(vSurface)));
+            vec3 n = normalize(vNormal);
             if (dot(n,vSurface)<0.0) n = -n;
             vec3 v = normalize(uEye-vSurface);
             float nv = clamp(dot(n,v),0.0,1.0);
