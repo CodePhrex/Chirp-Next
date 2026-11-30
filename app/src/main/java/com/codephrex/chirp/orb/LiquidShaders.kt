@@ -49,7 +49,9 @@ internal object LiquidShaders {
         vec3 environment(vec3 d) {
             d = normalize(d);
             float key = pow(max(0.0, dot(d, normalize(vec3(-0.45,0.65,0.65)))), 12.0);
-            float strip = exp(-36.0*pow(d.x+0.38,2.0))*smoothstep(-0.15,0.65,d.y);
+            // GLSL pow is undefined for negative bases, even with exponent 2.0.
+            float stripOffset = d.x+0.38;
+            float strip = exp(-36.0*stripOffset*stripOffset)*smoothstep(-0.15,0.65,d.y);
             float fill = pow(max(0.0, dot(d, normalize(vec3(0.8,-0.35,0.45)))), 8.0);
             return vec3(0.015,0.045,0.11) + vec3(2.4,3.2,4.0)*key
                 + vec3(0.65,1.5,2.2)*strip + vec3(0.05,0.65,1.8)*fill;
