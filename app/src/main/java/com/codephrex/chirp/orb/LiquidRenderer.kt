@@ -22,7 +22,10 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
     private val mvp = FloatArray(16)
-    private var start = 0L
+    private var lastFrame = 0L
+    private var animationTime = 0f
+    private var activity = 0.65f
+    private var amplitude = 0f
     private val uniforms = HashMap<String, Int>()
 
     private fun shader(type: Int, source: String): Int {
@@ -82,7 +85,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             GL.glEnable(GL.GL_DEPTH_TEST)
             GL.glClearColor(0.008f, 0.027f, 0.067f, 1f)
             check(GL.glGetError() == GL.GL_NO_ERROR) { "GPU initialization failed" }
-            start = System.nanoTime()
+            lastFrame = System.nanoTime()
+            animationTime = 0f
         } catch (e: Exception) {
             release()
             onFailure(e.message ?: "Renderer initialization failed")
@@ -107,10 +111,16 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         GL.glClear(GL.GL_COLOR_BUFFER_BIT or GL.GL_DEPTH_BUFFER_BIT)
         if (program == 0) return
         val frame = audio
+        val now = System.nanoTime()
+        val dt = ((now - lastFrame) / 1e9).toFloat().coerceIn(0f, 0.1f)
+        lastFrame = now
+        val blend = 1f - kotlin.math.exp(-dt * 12f)
+        amplitude += (normalized(frame.amplitude) - amplitude) * blend
+        animationTime += dt
         GL.glUseProgram(program)
         GL.glUniformMatrix4fv(uniforms.getValue("uMvp"), 1, false, mvp, 0)
-        GL.glUniform1f(uniforms.getValue("uTime"), ((System.nanoTime() - start) / 1e9).toFloat())
-        GL.glUniform1f(uniforms.getValue("uAmplitude"), normalized(frame.amplitude))
+        GL.glUniform1f(uniforms.getValue("uTime"), animationTime)
+        GL.glUniform1f(uniforms.getValue("uAmplitude"), amplitude)
         GL.glUniform3f(uniforms.getValue("uBands"), normalized(frame.low), normalized(frame.mid), normalized(frame.high))
         GL.glUniform3f(uniforms.getValue("uEye"), 0f, 0f, eyeDistance)
         GL.glUniform3f(uniforms.getValue("uTint"), 0f, 0.42f, 1f)
@@ -127,12 +137,14 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             OrbState.ERROR -> 0xEF4444
         }
         GL.glUniform3f(uniforms.getValue("uStateColor"), (rgb shr 16 and 255)/255f, (rgb shr 8 and 255)/255f, (rgb and 255)/255f)
-        GL.glUniform1f(uniforms.getValue("uActivity"), when(current) {
+        val targetActivity = when(current) {
             OrbState.OFFLINE -> 0.05f
             OrbState.DND -> 0.25f
             OrbState.TRANSMITTING, OrbState.RECEIVING -> 1f
             else -> 0.65f
-        })
+        }
+        activity += (targetActivity - activity) * blend
+        GL.glUniform1f(uniforms.getValue("uActivity"), activity)
         GL.glBindVertexArray(vao[0])
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
         GL.glBindVertexArray(0)
