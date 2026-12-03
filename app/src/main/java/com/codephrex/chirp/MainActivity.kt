@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.view.Choreographer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,20 @@ class MainActivity : ComponentActivity() {
     private var resumed = false
     private var failure by mutableStateOf<String?>(null)
 
+    private var targetFps = 30
+    private var lastRequest = 0L
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!resumed) return
+            val interval = 1_000_000_000L / targetFps
+            if (frameTimeNanos - lastRequest >= interval - 1_000_000L) {
+                surface?.requestRender()
+                lastRequest = frameTimeNanos
+            }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -32,6 +47,7 @@ class MainActivity : ComponentActivity() {
                     Text("GPU preview • simulated states and audio only")
                     var selected by remember { mutableStateOf(OrbState.IDLE) }
                     var amplitude by remember { mutableStateOf(0f) }
+                    var fps by remember { mutableStateOf(30) }
                     var expanded by remember { mutableStateOf(false) }
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
@@ -49,7 +65,7 @@ class MainActivity : ComponentActivity() {
                                     engine.state = selected
                                     engine.audio = LiquidRenderer.Audio(amplitude)
                                     setRenderer(engine)
-                                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                                    renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                                     surface = this
                                     if (!resumed) onPause()
                                 }
@@ -65,6 +81,14 @@ class MainActivity : ComponentActivity() {
                                         expanded = false
                                     })
                                 }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(30, 60).forEach { rate ->
+                                FilterChip(selected = fps == rate, onClick = {
+                                    fps = rate
+                                    targetFps = rate
+                                }, label = { Text("$rate FPS target") })
                             }
                         }
                         Text("Simulated voice amplitude")
@@ -84,10 +108,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumed = true
         surface?.onResume()
+        lastRequest = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     override fun onPause() {
         resumed = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
         surface?.onPause()
         super.onPause()
     }
