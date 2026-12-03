@@ -11,10 +11,23 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.codephrex.chirp.orb.LiquidRenderer
 import com.codephrex.chirp.orb.OrbState
+
+private val ChirpColors = darkColorScheme(
+    primary = Color(0xFF006CFF),
+    onPrimary = Color(0xFFF2F7FF),
+    secondary = Color(0xFF9BDFFF),
+    tertiary = Color(0xFF00D9FF),
+    background = Color(0xFF020711),
+    onBackground = Color(0xFFF2F7FF),
+    surface = Color(0xFF04152C),
+    onSurface = Color(0xFFF2F7FF)
+)
 
 class MainActivity : ComponentActivity() {
     private var renderer: LiquidRenderer? = null
@@ -41,9 +54,13 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val supported = manager.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Text("Chirp! Orb Laboratory", style = MaterialTheme.typography.headlineSmall)
+            MaterialTheme(colorScheme = ChirpColors) {
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    var destination by remember { mutableStateOf("Chirp") }
+                    Column(Modifier.weight(1f)) {
+                    if (destination == "Chirp") {
+                    Text("Chirp!", style = MaterialTheme.typography.headlineLarge)
+                    Text("SIGNATURE COLLECTION / AQUA", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
                     Text("GPU preview • simulated states and audio only")
                     var selected by remember { mutableStateOf(OrbState.IDLE) }
                     var amplitude by remember { mutableStateOf(0f) }
@@ -54,6 +71,10 @@ class MainActivity : ComponentActivity() {
                     } else {
                         AndroidView(
                             modifier = Modifier.fillMaxWidth().weight(1f),
+                            onRelease = { view ->
+                                view.onPause()
+                                if (surface === view) { surface = null; renderer = null }
+                            },
                             factory = { context ->
                                 GLSurfaceView(context).apply {
                                     setEGLContextClientVersion(3)
@@ -98,7 +119,17 @@ class MainActivity : ComponentActivity() {
                         })
                         failure?.let { Text("Renderer error: " + it, color = MaterialTheme.colorScheme.error) }
                     }
-                    Text("Visual fidelity and physical-device performance are not yet validated.")
+                    Text("Visual fidelity and physical-device performance are not yet validated.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text(destination, style = MaterialTheme.typography.headlineLarge)
+                        Text("Preview destination — functionality not implemented.")
+                    }
+                    }
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        listOf("Home", "Chirp", "Recent", "Channels").forEach { item ->
+                            NavigationBarItem(selected = destination == item, onClick = { destination = item }, icon = { Text(when(item) { "Home" -> "⌂"; "Chirp" -> "◉"; "Recent" -> "◷"; else -> "≋" }) }, label = { Text(item) })
+                        }
+                    }
                 }
             }
         }
