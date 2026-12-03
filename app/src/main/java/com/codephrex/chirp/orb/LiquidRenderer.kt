@@ -25,6 +25,10 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     @Volatile var state = OrbState.IDLE
     private var eyeDistance = 4.5f
     private var program = 0
+    private var haloProgram = 0
+    private var haloAspect = 1f
+    private var haloGeometryLocation = -1
+    private var haloColorLocation = -1
     private val buffers = IntArray(2)
     private val vao = IntArray(1)
     private var count = 0
@@ -54,6 +58,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         program = 0
+        haloProgram = 0
         buffers.fill(0)
         vao.fill(0)
         uniforms.clear()
@@ -72,6 +77,40 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             check(status[0] != 0) { GL.glGetProgramInfoLog(program) }
             for (name in listOf("uMvp", "uTime", "uAmplitude", "uBands", "uEye", "uTint", "uStateColor", "uActivity", "uTouchRipple")) {
                 uniforms[name] = GL.glGetUniformLocation(program, name).also { check(it >= 0) }
+            }
+            val hv = shader(GL.GL_VERTEX_SHADER, """#version 300 es
+                out vec2 uv;
+                void main() {
+                    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+                    uv = p*2.0-1.0;
+                    gl_Position = vec4(uv,0.0,1.0);
+                }""")
+            var hf = 0
+            try {
+                hf = shader(GL.GL_FRAGMENT_SHADER, """#version 300 es
+                    precision highp float;
+                    in vec2 uv;
+                    uniform vec4 uHalo;
+                    uniform vec2 uGeometry;
+                    out vec4 fragColor;
+                    void main() {
+                        float d = length(vec2(uv.x*uGeometry.x,uv.y));
+                        float edge = max(0.0,d-uGeometry.y);
+                        float glow = exp(-edge*18.0)*smoothstep(uGeometry.y*0.7,uGeometry.y,d);
+                        fragColor = vec4(uHalo.rgb*glow*uHalo.a,1.0);
+                    }""")
+                haloProgram = GL.glCreateProgram()
+                GL.glAttachShader(haloProgram,hv)
+                GL.glAttachShader(haloProgram,hf)
+                GL.glLinkProgram(haloProgram)
+                GL.glGetProgramiv(haloProgram,GL.GL_LINK_STATUS,status,0)
+                check(status[0] != 0) { GL.glGetProgramInfoLog(haloProgram) }
+                haloGeometryLocation = GL.glGetUniformLocation(haloProgram,"uGeometry")
+                haloColorLocation = GL.glGetUniformLocation(haloProgram,"uHalo")
+                check(haloGeometryLocation >= 0 && haloColorLocation >= 0)
+            } finally {
+                GL.glDeleteShader(hv)
+                if (hf != 0) GL.glDeleteShader(hf)
             }
             val mesh = LiquidMesh.sphere()
             count = mesh.indices.size
@@ -111,6 +150,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GL.glViewport(0, 0, width, height)
         val aspect = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
+        haloAspect = aspect
         val scale = maxOf(1f, 1f / aspect)
         Matrix.perspectiveM(projection, 0, 40f, aspect, 0.1f, 30f)
         eyeDistance = 4.5f * scale
@@ -164,6 +204,19 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         GL.glBindVertexArray(vao[0])
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
         GL.glBindVertexArray(0)
+        // Additive analytic halo outside the sphere; not HDR bloom.
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE)
+        GL.glUseProgram(haloProgram)
+        val radius = 1f / (kotlin.math.sqrt(eyeDistance*eyeDistance-1f)*0.36397023f)
+        GL.glUniform2f(haloGeometryLocation,haloAspect,radius)
+        GL.glUniform4f(haloColorLocation,(rgb shr 16 and 255)/255f,(rgb shr 8 and 255)/255f,(rgb and 255)/255f,activity*(0.08f+0.24f*amplitude))
+        GL.glBindVertexArray(vao[0])
+        GL.glDrawArrays(GL.GL_TRIANGLES,0,3)
+        GL.glBindVertexArray(0)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glEnable(GL.GL_DEPTH_TEST)
         sampleFrames++
         val elapsed = System.nanoTime() - sampleStart
         if (elapsed >= 1_000_000_000L) {
@@ -176,6 +229,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     /** Call only on the GL thread with the owning context current. */
     fun release() {
         if (program != 0) GL.glDeleteProgram(program)
+        if (haloProgram != 0) GL.glDeleteProgram(haloProgram)
         GL.glDeleteBuffers(2, buffers, 0)
         GL.glDeleteVertexArrays(1, vao, 0)
         program = 0
