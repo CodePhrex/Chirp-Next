@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import kotlinx.coroutines.delay
 import android.view.Choreographer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -65,6 +66,13 @@ class MainActivity : ComponentActivity() {
                     var selected by remember { mutableStateOf(OrbState.IDLE) }
                     var amplitude by remember { mutableStateOf(0f) }
                     var fps by remember { mutableStateOf(30) }
+                    var diagnostics by remember { mutableStateOf(LiquidRenderer.Diagnostics()) }
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            diagnostics = renderer?.diagnostics ?: LiquidRenderer.Diagnostics()
+                            delay(1000)
+                        }
+                    }
                     var expanded by remember { mutableStateOf(false) }
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
@@ -112,6 +120,8 @@ class MainActivity : ComponentActivity() {
                                 }, label = { Text("$rate FPS target") })
                             }
                         }
+                        Text("GPU: " + diagnostics.gpu, style = MaterialTheme.typography.bodySmall)
+                        Text("Draw callbacks/s: " + diagnostics.fps.toInt() + " / target " + fps, style = MaterialTheme.typography.bodySmall)
                         Text("Simulated voice amplitude")
                         Slider(value = amplitude, onValueChange = {
                             amplitude = it
