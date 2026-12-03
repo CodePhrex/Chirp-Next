@@ -1,6 +1,10 @@
 package com.codephrex.chirp
 
 import android.app.ActivityManager
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
+import com.codephrex.chirp.orb.MicrophoneCapture
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Bundle
@@ -37,6 +41,25 @@ class MainActivity : ComponentActivity() {
     private var renderer: LiquidRenderer? = null
     private var surface: GLSurfaceView? = null
     private var resumed = false
+    private val microphone by lazy { MicrophoneCapture(this) }
+    private var liveMic by mutableStateOf(false)
+    private var micStatus by mutableStateOf("Microphone off")
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) liveMic = false
+        micStatus = if (granted) "Permission granted; hold orb to preview" else "Microphone permission denied"
+    }
+    private fun stopMic() {
+        microphone.stop()
+        renderer?.audio = LiquidRenderer.Audio()
+    }
+    private fun startMic(engine: LiquidRenderer) {
+        if (!liveMic || !resumed) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        val started = microphone.start({ frame ->
+            if (engine.touching) engine.audio = LiquidRenderer.Audio(frame.amplitude, frame.low, frame.mid, frame.high)
+        }, { reason -> runOnUiThread { micStatus = reason } })
+        micStatus = if (started) "Local microphone preview" else "Microphone busy; retry"
+    }
     private var failure by mutableStateOf<String?>(null)
 
     private var targetFps = 30
@@ -86,6 +109,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth().weight(1f),
                             onRelease = { view ->
                                 renderer?.touching = false
+                                stopMic()
                                 view.onPause()
                                 if (surface === view) { surface = null; renderer = null }
                             },
@@ -114,11 +138,12 @@ class MainActivity : ComponentActivity() {
                                                 engine.touching = dx * dx + dy * dy <= radius * radius
                                                 if (engine.touching && hapticsEnabled.value) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                                 if (engine.touching) engine.touchOrigin = LiquidRenderer.TouchOrigin(dx/radius, -dy/radius, System.nanoTime())
+                                                if (engine.touching) startMic(engine)
                                                 engine.touching
                                             }
                                             MotionEvent.ACTION_MOVE -> true
-                                            MotionEvent.ACTION_UP -> { val wasHeld = engine.touching; engine.touching = false; if (wasHeld) { if (hapticsEnabled.value) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); view.performClick() }; true }
-                                            MotionEvent.ACTION_CANCEL -> { engine.touching = false; true }
+                                            MotionEvent.ACTION_UP -> { val wasHeld = engine.touching; engine.touching = false; stopMic(); if (wasHeld) { if (hapticsEnabled.value) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); view.performClick() }; true }
+                                            MotionEvent.ACTION_CANCEL -> { engine.touching = false; stopMic(); true }
                                             else -> true
                                         }
                                     }
@@ -151,8 +176,15 @@ class MainActivity : ComponentActivity() {
                         Text("GPU: " + diagnostics.gpu, style = MaterialTheme.typography.bodySmall)
                         Text("Draw callbacks/s: " + diagnostics.fps.toInt() + " / target " + fps, style = MaterialTheme.typography.bodySmall)
                         Row { Switch(checked = haptics, onCheckedChange = { haptics = it }); Text("Touch haptics", Modifier.padding(12.dp)) }
+                        Row { Switch(checked = liveMic, onCheckedChange = { enabled ->
+                            liveMic = enabled
+                            if (!enabled) { stopMic(); micStatus = "Microphone off" }
+                            else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            else micStatus = "Hold orb to preview microphone"
+                        }); Text("Local microphone preview", Modifier.padding(12.dp)) }
+                        Text(micStatus, style = MaterialTheme.typography.bodySmall)
                         Text("Simulated voice amplitude")
-                        Slider(value = amplitude, onValueChange = {
+                        Slider(value = amplitude, enabled = !liveMic, onValueChange = {
                             amplitude = it
                             renderer?.audio = LiquidRenderer.Audio(it)
                         })
@@ -185,12 +217,14 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         renderer?.touching = false
+        stopMic()
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         surface?.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        stopMic()
         surface = null
         renderer = null
         super.onDestroy()
