@@ -33,6 +33,7 @@ internal object LiquidShaders {
         uniform float uAmplitude;
         uniform vec3 uBands;
         uniform float uActivity;
+        uniform vec3 uTouchRipple;
         out vec4 fragColor;
         vec3 environment(vec3 d) {
             float strip = pow(max(0.0, dot(d, normalize(vec3(-0.6,0.8,0.4)))), 24.0);
@@ -78,6 +79,11 @@ internal object LiquidShaders {
             float core = exp(-3.5*dot(p.xy,p.xy));
             color += uStateColor*glow;
             color += uTint*core*(0.06+0.20*energy)*uActivity;
+            float distanceToTouch = length(p.xy-uTouchRipple.xy);
+            float age = uTouchRipple.z;
+            float front = distanceToTouch-age*1.4;
+            float pulse = exp(-80.0*front*front)*exp(-2.5*age);
+            color += uStateColor*pulse*0.8*uActivity;
             color = max(color, vec3(0.0));
             color = color / (vec3(1.0) + color * 0.35);
             fragColor = vec4(clamp(color,0.0,1.0),1.0);
