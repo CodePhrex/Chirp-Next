@@ -12,6 +12,11 @@ import javax.microedition.khronos.opengles.GL10
 internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfaceView.Renderer {
     data class Audio(val amplitude: Float = 0f, val low: Float = 0f,
                      val mid: Float = 0f, val high: Float = 0f)
+    data class Diagnostics(val gpu: String = "Initializing", val fps: Float = 0f)
+    @Volatile var diagnostics = Diagnostics()
+        private set
+    private var sampleStart = 0L
+    private var sampleFrames = 0
     @Volatile var audio = Audio()
     @Volatile var state = OrbState.IDLE
     private var eyeDistance = 4.5f
@@ -87,6 +92,9 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             check(GL.glGetError() == GL.GL_NO_ERROR) { "GPU initialization failed" }
             lastFrame = System.nanoTime()
             animationTime = 0f
+            sampleStart = System.nanoTime()
+            sampleFrames = 0
+            diagnostics = Diagnostics(GL.glGetString(GL.GL_RENDERER) ?: "Unknown GPU")
         } catch (e: Exception) {
             release()
             onFailure(e.message ?: "Renderer initialization failed")
@@ -148,6 +156,13 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         GL.glBindVertexArray(vao[0])
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
         GL.glBindVertexArray(0)
+        sampleFrames++
+        val elapsed = System.nanoTime() - sampleStart
+        if (elapsed >= 1_000_000_000L) {
+            diagnostics = diagnostics.copy(fps = (sampleFrames * 1e9 / elapsed).toFloat())
+            sampleFrames = 0
+            sampleStart = System.nanoTime()
+        }
     }
 
     /** Call only on the GL thread with the owning context current. */
