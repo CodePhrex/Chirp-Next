@@ -7,6 +7,8 @@ import android.os.Bundle
 import kotlinx.coroutines.delay
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.HapticFeedbackConstants
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -74,6 +76,8 @@ class MainActivity : ComponentActivity() {
                             delay(1000)
                         }
                     }
+                    var haptics by rememberSaveable { mutableStateOf(true) }
+                    val hapticsEnabled = rememberUpdatedState(haptics)
                     var expanded by remember { mutableStateOf(false) }
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
@@ -108,10 +112,11 @@ class MainActivity : ComponentActivity() {
                                                 val dx = event.x - w / 2f
                                                 val dy = event.y - h / 2f
                                                 engine.touching = dx * dx + dy * dy <= radius * radius
+                                                if (engine.touching && hapticsEnabled.value) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                                 engine.touching
                                             }
                                             MotionEvent.ACTION_MOVE -> true
-                                            MotionEvent.ACTION_UP -> { val wasHeld = engine.touching; engine.touching = false; if (wasHeld) view.performClick(); true }
+                                            MotionEvent.ACTION_UP -> { val wasHeld = engine.touching; engine.touching = false; if (wasHeld) { if (hapticsEnabled.value) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); view.performClick() }; true }
                                             MotionEvent.ACTION_CANCEL -> { engine.touching = false; true }
                                             else -> true
                                         }
@@ -144,6 +149,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Text("GPU: " + diagnostics.gpu, style = MaterialTheme.typography.bodySmall)
                         Text("Draw callbacks/s: " + diagnostics.fps.toInt() + " / target " + fps, style = MaterialTheme.typography.bodySmall)
+                        Row { Switch(checked = haptics, onCheckedChange = { haptics = it }); Text("Touch haptics", Modifier.padding(12.dp)) }
                         Text("Simulated voice amplitude")
                         Slider(value = amplitude, onValueChange = {
                             amplitude = it
