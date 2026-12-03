@@ -99,9 +99,19 @@ class MainActivity : ComponentActivity() {
                                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                                     setOnTouchListener { view, event ->
                                         when (event.actionMasked) {
-                                            MotionEvent.ACTION_DOWN -> { engine.touching = true; true }
+                                            MotionEvent.ACTION_DOWN -> {
+                                                val w = view.width.toFloat()
+                                                val h = view.height.toFloat()
+                                                val eye = 4.5f * maxOf(1f, h / w.coerceAtLeast(1f))
+                                                val radius = h / (2f * kotlin.math.tan(Math.toRadians(20.0)).toFloat() *
+                                                    kotlin.math.sqrt(eye * eye - 1f))
+                                                val dx = event.x - w / 2f
+                                                val dy = event.y - h / 2f
+                                                engine.touching = dx * dx + dy * dy <= radius * radius
+                                                engine.touching
+                                            }
                                             MotionEvent.ACTION_MOVE -> true
-                                            MotionEvent.ACTION_UP -> { engine.touching = false; view.performClick(); true }
+                                            MotionEvent.ACTION_UP -> { val wasHeld = engine.touching; engine.touching = false; if (wasHeld) view.performClick(); true }
                                             MotionEvent.ACTION_CANCEL -> { engine.touching = false; true }
                                             else -> true
                                         }
