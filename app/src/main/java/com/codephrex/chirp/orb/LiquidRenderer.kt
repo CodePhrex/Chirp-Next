@@ -17,6 +17,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         private set
     private var sampleStart = 0L
     private var sampleFrames = 0
+    @Volatile var touching = false
+    private var touchEnergy = 0f
     @Volatile var audio = Audio()
     @Volatile var state = OrbState.IDLE
     private var eyeDistance = 4.5f
@@ -123,7 +125,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         val dt = ((now - lastFrame) / 1e9).toFloat().coerceIn(0f, 0.1f)
         lastFrame = now
         val blend = 1f - kotlin.math.exp(-dt * 12f)
-        amplitude += (normalized(frame.amplitude) - amplitude) * blend
+        touchEnergy += ((if (touching) 0.45f else 0f) - touchEnergy) * blend
+        amplitude += (maxOf(normalized(frame.amplitude), touchEnergy) - amplitude) * blend
         animationTime += dt
         GL.glUseProgram(program)
         GL.glUniformMatrix4fv(uniforms.getValue("uMvp"), 1, false, mvp, 0)
