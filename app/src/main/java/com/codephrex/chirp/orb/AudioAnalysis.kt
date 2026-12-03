@@ -7,13 +7,15 @@ internal class AudioAnalysis(private val sampleRate: Int = 16000, private val si
     data class Frame(val amplitude: Float, val low: Float, val mid: Float, val high: Float)
     init { require(sampleRate >= 8000 && size >= 64 && size and (size - 1) == 0) }
     private val window = DoubleArray(size) { 0.5 - 0.5 * cos(2 * PI * it / (size - 1)) }
+    private val re = DoubleArray(size)
+    private val im = DoubleArray(size)
+    private val bands = DoubleArray(3)
     private var previous = Frame(0f, 0f, 0f, 0f)
     fun reset() { previous = Frame(0f, 0f, 0f, 0f) }
     fun analyze(pcm: ShortArray): Frame {
         require(pcm.size == size)
         val mean = pcm.sumOf { it.toDouble() } / size
-        val re = DoubleArray(size)
-        val im = DoubleArray(size)
+        im.fill(0.0)
         var energy = 0.0
         for (i in pcm.indices) {
             val x = (pcm[i] - mean) / 32768.0
@@ -42,7 +44,7 @@ internal class AudioAnalysis(private val sampleRate: Int = 16000, private val si
             }
             length *= 2
         }
-        val bands = DoubleArray(3)
+        bands.fill(0.0)
         for (k in 1 until size / 2) {
             val hz = k.toDouble() * sampleRate / size
             val band = when { hz < 80 -> continue; hz < 300 -> 0; hz < 2000 -> 1; else -> 2 }
