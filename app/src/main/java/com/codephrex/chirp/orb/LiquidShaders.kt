@@ -61,6 +61,12 @@ internal object LiquidShaders {
             vec3 color = mix(flow*0.65+uTint*(0.12+0.35*filament*uActivity), reflected, f);
             color += uStateColor*(0.12+0.65*f)*(0.35+0.65*uActivity);
             color += uTint*filament*energy*0.5*uActivity;
+            // Surface-local glow approximation; no external bloom pass.
+            float edge = 1.0 - clamp(dot(n,v),0.0,1.0);
+            float glow = pow(edge,3.0) * (0.18 + 0.55*energy) * uActivity;
+            float core = exp(-3.5*dot(p.xy,p.xy));
+            color += uStateColor*glow;
+            color += uTint*core*(0.06+0.20*energy)*uActivity;
             color = max(color, vec3(0.0));
             color = color / (vec3(1.0) + color * 0.35);
             fragColor = vec4(clamp(color,0.0,1.0),1.0);
