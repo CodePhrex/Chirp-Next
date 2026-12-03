@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
                                                 val dy = event.y - h / 2f
                                                 engine.touching = dx * dx + dy * dy <= radius * radius
                                                 if (engine.touching && hapticsEnabled.value) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                if (engine.touching) engine.touchOrigin = LiquidRenderer.TouchOrigin(dx/radius, -dy/radius, System.nanoTime())
                                                 engine.touching
                                             }
                                             MotionEvent.ACTION_MOVE -> true
