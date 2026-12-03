@@ -48,12 +48,15 @@ internal object LiquidShaders {
             vec3 reflected = environment(reflect(-v,n));
             
             vec3 p = normalize(vSurface);
-            float t = uTime*uActivity;
+            float t = uTime;
             float wave = sin(9.0*p.y+4.0*sin(5.0*p.x+t)-t*2.0);
             float ripple = sin(18.0*p.z+6.0*p.x-t*3.0);
             float energy = clamp(uAmplitude+dot(uBands,vec3(0.2)),0.0,1.0);
             vec3 opticalNormal = normalize(n+0.08*uActivity*vec3(wave,ripple,wave*ripple));
-            vec3 flow = environment(refract(-v,opticalNormal,0.75));
+            vec3 flow = environment(refract(-v,opticalNormal,1.0/1.333));
+            float depth = 2.0 * max(dot(n,v),0.0);
+            vec3 transmission = exp(-vec3(0.95,0.30,0.08)*depth);
+            flow *= transmission;
             float filament = pow(0.5+0.5*sin(wave*3.0+ripple),6.0);
             vec3 color = mix(flow*0.65+uTint*(0.12+0.35*filament*uActivity), reflected, f);
             color += uStateColor*(0.12+0.65*f)*(0.35+0.65*uActivity);
