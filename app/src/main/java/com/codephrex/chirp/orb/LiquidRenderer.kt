@@ -17,6 +17,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         private set
     private var sampleStart = 0L
     private var sampleFrames = 0
+    data class TouchOrigin(val x: Float, val y: Float, val started: Long)
+    @Volatile var touchOrigin = TouchOrigin(0f, 0f, 0L)
     @Volatile var touching = false
     private var touchEnergy = 0f
     @Volatile var audio = Audio()
@@ -68,7 +70,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             val status = IntArray(1)
             GL.glGetProgramiv(program, GL.GL_LINK_STATUS, status, 0)
             check(status[0] != 0) { GL.glGetProgramInfoLog(program) }
-            for (name in listOf("uMvp", "uTime", "uAmplitude", "uBands", "uEye", "uTint", "uStateColor", "uActivity")) {
+            for (name in listOf("uMvp", "uTime", "uAmplitude", "uBands", "uEye", "uTint", "uStateColor", "uActivity", "uTouchRipple")) {
                 uniforms[name] = GL.glGetUniformLocation(program, name).also { check(it >= 0) }
             }
             val mesh = LiquidMesh.sphere()
@@ -156,6 +158,9 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         }
         activity += (targetActivity - activity) * blend
         GL.glUniform1f(uniforms.getValue("uActivity"), activity)
+        val origin = touchOrigin
+        val age = if (origin.started == 0L) 10f else ((now-origin.started)/1e9).toFloat().coerceIn(0f,10f)
+        GL.glUniform3f(uniforms.getValue("uTouchRipple"), origin.x, origin.y, age)
         GL.glBindVertexArray(vao[0])
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
         GL.glBindVertexArray(0)
