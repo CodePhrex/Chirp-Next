@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.os.Bundle
 import kotlinx.coroutines.delay
 import android.view.Choreographer
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -62,7 +63,7 @@ class MainActivity : ComponentActivity() {
                     if (destination == "Chirp") {
                     Text("Chirp!", style = MaterialTheme.typography.headlineLarge)
                     Text("SIGNATURE COLLECTION / AQUA", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
-                    Text("GPU preview • simulated states and audio only")
+                    Text("GPU preview • hold orb for simulated illumination")
                     var selected by remember { mutableStateOf(OrbState.IDLE) }
                     var amplitude by remember { mutableStateOf(0f) }
                     var fps by remember { mutableStateOf(30) }
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
                         AndroidView(
                             modifier = Modifier.fillMaxWidth().weight(1f),
                             onRelease = { view ->
+                                renderer?.touching = false
                                 view.onPause()
                                 if (surface === view) { surface = null; renderer = null }
                             },
@@ -95,6 +97,16 @@ class MainActivity : ComponentActivity() {
                                     engine.audio = LiquidRenderer.Audio(amplitude)
                                     setRenderer(engine)
                                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                                    setOnTouchListener { view, event ->
+                                        when (event.actionMasked) {
+                                            MotionEvent.ACTION_DOWN -> { engine.touching = true; true }
+                                            MotionEvent.ACTION_MOVE -> true
+                                            MotionEvent.ACTION_UP -> { engine.touching = false; view.performClick(); true }
+                                            MotionEvent.ACTION_CANCEL -> { engine.touching = false; true }
+                                            else -> true
+                                        }
+                                    }
+                                    contentDescription = "Aqua orb. Hold to preview illumination; no transmission."
                                     surface = this
                                     if (!resumed) onPause()
                                 }
@@ -155,6 +167,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        renderer?.touching = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         surface?.onPause()
         super.onPause()
