@@ -1,0 +1,105 @@
+name: Publish Orb Lab debug APK
+
+on:
+  workflow_run:
+    workflows: [Android foundation]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: orb-lab-debug-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'CodePhrex/Chirp-Next' &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+       github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EVENT: ${{ github.event_name }}
+      TRIGGER_RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Verify CI artifact and publish a versioned debug release
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Use repository metadata, never code from the upstream run.
+          latest="$(gh api "repos/$GH_REPO/actions/workflows/android.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          [[ "$latest" =~ ^[0-9]+$ ]]
+          if [[ "$EVENT" == workflow_run && "$TRIGGER_RUN" != "$latest" ]]; then
+            echo 'A newer successful main run is available; skipping.'
+            exit 0
+          fi
+          run="$(gh api "repos/$GH_REPO/actions/runs/$latest")"
+          jq -e --arg repo "$GH_REPO" '
+            .status == "completed" and .conclusion == "success" and
+            .event == "push" and .head_branch == "main" and
+            .head_repository.full_name == $repo and .path == ".github/workflows/android.yml"
+          ' <<< "$run" >/dev/null
+          sha="$(jq -er '.head_sha' <<< "$run")"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          tag="orb-lab-debug-$sha"
+          releases="$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate --slurp)"
+          if jq -e --arg tag "$tag" 'any(.[][]; .tag_name == $tag and .draft == false)' <<< "$releases" >/dev/null; then
+            echo 'This commit already has a published debug release.'
+            exit 0
+          fi
+
+          artifact="$(gh api "repos/$GH_REPO/actions/runs/$latest/artifacts?name=chirp-lab-debug" |
+            jq -cer '[.artifacts[] | select(.name == "chirp-lab-debug" and .expired == false)]
+            | if length == 1 then .[0] else error("Expected one live Orb Lab APK artifact") end')"
+          id="$(jq -er '.id' <<< "$artifact")"
+          digest="$(jq -er '.digest' <<< "$artifact")"
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > artifact.zip
+          printf '%s  artifact.zip\n' "${digest#sha256:}" | sha256sum --check
+          python3 - <<'PY'
+          import pathlib
+          import shutil
+          from zipfile import ZipFile
+
+          with ZipFile("artifact.zip") as archive:
+              apks = [
+                  item for item in archive.infolist()
+                  if not item.is_dir() and pathlib.PurePosixPath(item.filename).suffix == ".apk"
+              ]
+              if len(apks) != 1 or not 0 < apks[0].file_size <= 200 * 1024 * 1024:
+                  raise SystemExit("Expected one debug APK of at most 200 MiB")
+              with archive.open(apks[0]) as source, open("chirp-lab-debug.apk", "wb") as output:
+                  shutil.copyfileobj(source, output)
+          PY
+
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk_root"
+          signer="$sdk_root/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$signer" ]]; then
+            manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+            [[ -x "$manager" ]] || manager="$(command -v sdkmanager)"
+            "$manager" --sdk_root="$sdk_root" 'build-tools;35.0.0'
+          fi
+          "$signer" verify --verbose chirp-lab-debug.apk
+          sha256sum chirp-lab-debug.apk > chirp-lab-debug.apk.sha256
+
+          if ! jq -e --arg tag "$tag" 'any(.[][]; .tag_name == $tag and .draft == true)' <<< "$releases" >/dev/null; then
+            gh release create "$tag" --target "$sha" --draft \
+              --title "Chirp-Next Orb Lab debug (${sha:0:7})" \
+              --notes "Android testing build, not production-signed. Source: https://github.com/$GH_REPO/actions/runs/$latest. Verify the APK with the attached SHA-256 file."
+          fi
+          gh release upload "$tag" chirp-lab-debug.apk chirp-lab-debug.apk.sha256 --clobber
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json isDraft,assets,url --jq \
+            'if .isDraft == false and ([.assets[].name] | sort) == ["chirp-lab-debug.apk","chirp-lab-debug.apk.sha256"] then .url else error("Published assets not verified") end'
