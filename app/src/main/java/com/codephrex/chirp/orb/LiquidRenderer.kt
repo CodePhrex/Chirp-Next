@@ -10,6 +10,13 @@ import javax.microedition.khronos.opengles.GL10
 
 /** GL-thread owned renderer; a new context recreates all GPU objects. */
 internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfaceView.Renderer {
+    companion object {
+        /** Vertical field of view, shared by the projection matrix, the eye distance and the halo. */
+        const val VERTICAL_FOV_DEGREES = 40f
+        /** Camera distance for a square viewport; widened for portrait so the sphere still fits. */
+        const val BASE_EYE_DISTANCE = 4.5f
+    }
+
     data class Audio(val amplitude: Float = 0f, val low: Float = 0f,
                      val mid: Float = 0f, val high: Float = 0f)
     data class Diagnostics(val gpu: String = "Initializing", val fps: Float = 0f)
@@ -27,8 +34,11 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     private var program = 0
     private var haloProgram = 0
     private var haloAspect = 1f
+    private var haloGeometryLocation = -1
+    private var haloColorLocation = -1
     private val buffers = IntArray(2)
     private val vao = IntArray(1)
+    private val emptyVao = IntArray(1)
     private var count = 0
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
@@ -59,6 +69,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         haloProgram = 0
         buffers.fill(0)
         vao.fill(0)
+        emptyVao.fill(0)
         uniforms.clear()
         var vertex = 0
         var fragment = 0
@@ -76,12 +87,14 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             for (name in listOf("uMvp", "uTime", "uAmplitude", "uBands", "uEye", "uTint", "uStateColor", "uActivity", "uTouchRipple")) {
                 uniforms[name] = GL.glGetUniformLocation(program, name).also { check(it >= 0) }
             }
+            // Fullscreen triangle without a vertex buffer: positions are derived from gl_VertexID.
+            // uv is passed in 0..1 (not -1..1) because it is sampled as a distance field.
             val hv = shader(GL.GL_VERTEX_SHADER, """#version 300 es
                 out vec2 uv;
                 void main() {
                     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-                    uv = p*2.0-1.0;
-                    gl_Position = vec4(uv,0.0,1.0);
+                    uv = p;
+                    gl_Position = vec4(p*2.0-1.0,0.0,1.0);
                 }""")
             var hf = 0
             try {
@@ -95,14 +108,20 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
                         float d = length(vec2(uv.x*uGeometry.x,uv.y));
                         float edge = max(0.0,d-uGeometry.y);
                         float glow = exp(-edge*18.0)*smoothstep(uGeometry.y*0.7,uGeometry.y,d);
-                        fragColor = vec4(uHalo.rgb*glow*uHalo.a,1.0);
+                        // Alpha 0: this pass is additive on a composited surface, so writing 1.0
+                        // would saturate the destination alpha over the whole viewport.
+                        fragColor = vec4(uHalo.rgb*glow*uHalo.a,0.0);
                     }""")
                 haloProgram = GL.glCreateProgram()
+                check(haloProgram != 0)
                 GL.glAttachShader(haloProgram,hv)
                 GL.glAttachShader(haloProgram,hf)
                 GL.glLinkProgram(haloProgram)
                 GL.glGetProgramiv(haloProgram,GL.GL_LINK_STATUS,status,0)
                 check(status[0] != 0) { GL.glGetProgramInfoLog(haloProgram) }
+                haloGeometryLocation = GL.glGetUniformLocation(haloProgram,"uGeometry")
+                haloColorLocation = GL.glGetUniformLocation(haloProgram,"uHalo")
+                check(haloGeometryLocation >= 0 && haloColorLocation >= 0)
             } finally {
                 GL.glDeleteShader(hv)
                 if (hf != 0) GL.glDeleteShader(hf)
@@ -116,6 +135,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
                 .order(ByteOrder.nativeOrder()).asShortBuffer()
             indices.put(mesh.indices).position(0)
             GL.glGenVertexArrays(1, vao, 0)
+            GL.glGenVertexArrays(1, emptyVao, 0)
+            check(vao[0] != 0 && emptyVao[0] != 0) { "Vertex array allocation failed" }
             GL.glGenBuffers(2, buffers, 0)
             GL.glBindVertexArray(vao[0])
             GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers[0])
@@ -147,10 +168,17 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         val aspect = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
         haloAspect = aspect
         val scale = maxOf(1f, 1f / aspect)
-        Matrix.perspectiveM(projection, 0, 40f, aspect, 0.1f, 30f)
-        eyeDistance = 4.5f * scale
+        Matrix.perspectiveM(projection, 0, VERTICAL_FOV_DEGREES, aspect, 0.1f, 30f)
+        eyeDistance = BASE_EYE_DISTANCE * scale
         Matrix.setLookAtM(view, 0, 0f, 0f, eyeDistance, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(mvp, 0, projection, 0, view, 0)
+    }
+
+    /** Screen radius of the unit sphere at [eyeDistance], in the halo shader's normalised units. */
+    private fun haloRadius(): Float {
+        val tangent = kotlin.math.tan(Math.toRadians(VERTICAL_FOV_DEGREES / 2.0)).toFloat()
+        val distance = kotlin.math.sqrt((eyeDistance * eyeDistance - 1f).coerceAtLeast(1e-4f))
+        return (1f / (distance * tangent)).coerceIn(0f, 1f)
     }
 
     private fun normalized(value: Float) = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
@@ -200,18 +228,22 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
         GL.glBindVertexArray(0)
         // Additive analytic halo outside the sphere; not HDR bloom.
-        GL.glDisable(GL.GL_DEPTH_TEST)
-        GL.glEnable(GL.GL_BLEND)
-        GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE)
-        GL.glUseProgram(haloProgram)
-        val radius = 1f / (kotlin.math.sqrt(eyeDistance*eyeDistance-1f)*0.36397023f)
-        GL.glUniform2f(GL.glGetUniformLocation(haloProgram,"uGeometry"),haloAspect,radius)
-        GL.glUniform4f(GL.glGetUniformLocation(haloProgram,"uHalo"),(rgb shr 16 and 255)/255f,(rgb shr 8 and 255)/255f,(rgb and 255)/255f,activity*(0.08f+0.24f*amplitude))
-        GL.glBindVertexArray(vao[0])
-        GL.glDrawArrays(GL.GL_TRIANGLES,0,3)
-        GL.glBindVertexArray(0)
-        GL.glDisable(GL.GL_BLEND)
-        GL.glEnable(GL.GL_DEPTH_TEST)
+        if (haloProgram != 0) {
+            GL.glDisable(GL.GL_DEPTH_TEST)
+            GL.glEnable(GL.GL_BLEND)
+            // Separate alpha: keep the destination alpha untouched by an additive pass.
+            GL.glBlendFuncSeparate(GL.GL_ONE, GL.GL_ONE, GL.GL_ZERO, GL.GL_ONE)
+            GL.glUseProgram(haloProgram)
+            val radius = haloRadius()
+            GL.glUniform2f(haloGeometryLocation, haloAspect, radius)
+            GL.glUniform4f(haloColorLocation,(rgb shr 16 and 255)/255f,(rgb shr 8 and 255)/255f,(rgb and 255)/255f,activity*(0.08f+0.24f*amplitude))
+            // The halo program needs no attributes; bind the empty VAO rather than the mesh VAO.
+            GL.glBindVertexArray(emptyVao[0])
+            GL.glDrawArrays(GL.GL_TRIANGLES,0,3)
+            GL.glBindVertexArray(0)
+            GL.glDisable(GL.GL_BLEND)
+            GL.glEnable(GL.GL_DEPTH_TEST)
+        }
         sampleFrames++
         val elapsed = System.nanoTime() - sampleStart
         if (elapsed >= 1_000_000_000L) {
@@ -227,8 +259,13 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         if (haloProgram != 0) GL.glDeleteProgram(haloProgram)
         GL.glDeleteBuffers(2, buffers, 0)
         GL.glDeleteVertexArrays(1, vao, 0)
+        GL.glDeleteVertexArrays(1, emptyVao, 0)
         program = 0
+        haloProgram = 0
+        haloGeometryLocation = -1
+        haloColorLocation = -1
         buffers.fill(0)
         vao.fill(0)
+        emptyVao.fill(0)
     }
 }
