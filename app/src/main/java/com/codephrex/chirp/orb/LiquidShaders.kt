@@ -36,20 +36,30 @@ internal object LiquidShaders {
         vec3 environment(vec3 d) {
             d = normalize(d);
             float key = pow(max(0.0, dot(d, normalize(vec3(-0.45,0.65,0.65)))), 12.0);
-            float strip = exp(-36.0*pow(d.x+0.38,2.0))*smoothstep(-0.15,0.65,d.y);
+            // GLSL pow is undefined for a negative base; d.x+0.38 is negative over most of the sphere.
+            float stripOffset = d.x+0.38;
+            float strip = exp(-36.0*stripOffset*stripOffset)*smoothstep(-0.15,0.65,d.y);
             float fill = pow(max(0.0, dot(d, normalize(vec3(0.8,-0.35,0.45)))), 8.0);
             return vec3(0.015,0.045,0.11) + vec3(2.4,3.2,4.0)*key
                 + vec3(0.65,1.5,2.2)*strip + vec3(0.05,0.65,1.8)*fill;
         }
         void main() {
             vec3 n = normalize(cross(dFdx(vSurface), dFdy(vSurface)));
+            // A degenerate or pole triangle gives a zero derivative normal, which turns every
+            // later normalize() into NaN; fall back to the radial direction there.
+            if (dot(n,n)<0.5) n = normalize(vSurface);
             if (dot(n,vSurface)<0.0) n = -n;
             vec3 v = normalize(uEye-vSurface);
             float nv = clamp(dot(n,v),0.0,1.0);
             float f = 0.0204+0.9796*pow(1.0-nv,5.0);
             vec3 ray = refract(-v,n,1.0/1.333);
-            // Approximate exit surface with a sphere; deformed mesh is not ray traced.
-            float travel = max(0.0,-2.0*dot(vSurface,ray));
+            // Total internal reflection at the entry face yields a zero vector; reflect instead of
+            // sampling the environment in an undefined direction.
+            if (dot(ray,ray)<0.001) ray = reflect(-v,n);
+            // Approximate exit surface with a sphere of the local radius; the deformed mesh is not
+            // ray traced, so the exit point is approximate near the limb.
+            float surfaceRadius = length(vSurface);
+            float travel = max(0.0,-2.0*surfaceRadius*dot(normalize(vSurface),ray));
             vec3 exitNormal = normalize(vSurface+travel*ray);
             vec3 exitRay = refract(ray,-exitNormal,1.333);
             if (dot(exitRay,exitRay)<0.001) exitRay = reflect(ray,exitNormal);
@@ -64,7 +74,7 @@ internal object LiquidShaders {
                 + vec3(1.8,2.5,3.0)*spec;
             // Linear-light exposure and display encoding for the RGBA8 preview.
             color = vec3(1.0)-exp(-max(color,vec3(0.0))*1.25);
-            fragColor = vec4(pow(color,vec3(1.0/2.2)),1.0);
+            fragColor = vec4(pow(clamp(color,0.0,1.0),vec3(1.0/2.2)),1.0);
         }
     """.trimIndent()
 }
