@@ -16,10 +16,11 @@ internal class AndroidOrbHaptics(context: Context) {
     }
 
     fun transition(previous: OrbState, next: OrbState, enabled: Boolean) {
-        if (previous == next && enabled) return
         val timings = OrbHapticProfile.timings(previous, next, enabled)
-        cancel()
+        // Opted out or no transition: leave any vibration already running alone. Cancelling on a
+        // no-op state update would cut off a pulse the user asked for a moment earlier.
         if (timings == null) return
+        cancel()
         try {
             vibrator?.takeIf { it.hasVibrator() }?.vibrate(
                 VibrationEffect.createWaveform(timings, -1)

@@ -121,8 +121,9 @@ class MainActivity : ComponentActivity() {
                         Text("Orb vibration", modifier = Modifier.weight(1f))
                         Switch(checked = hapticsEnabled, onCheckedChange = {
                             hapticsEnabled = it
-                            preferences.edit().putBoolean("haptics_enabled", it).apply()
+                            // The next pulse reads this switch; never leave a transition pulse running.
                             if (!it) haptics.cancel()
+                            preferences.edit().putBoolean("haptics_enabled", it).apply()
                         })
                     }
                     if (!supported) {
