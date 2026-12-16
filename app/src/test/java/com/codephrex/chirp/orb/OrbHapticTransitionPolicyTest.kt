@@ -40,19 +40,18 @@ class OrbHapticTransitionPolicyTest {
     }
 
     @Test fun waveformsAlternateSilenceAndHaptics() {
-        // Non-fatal so the report names every waveform at once, not just the first.
-        org.junit.Assume.assumeTrue("checked below", true)
-        val problems = mutableListOf<String>()
+        // One check per waveform so a failure names exactly the one that is wrong.
         for (next in pulses.keys) {
             val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true) ?: continue
-            val shape = timings.joinToString(",", "[", "]")
-            if (timings.isEmpty() || timings[0] != 0L) problems += "$next: $shape does not start with 0"
-            if (timings.size % 2 != 0) problems += "$next: $shape has no trailing haptic interval"
+            val shape = "$next = " + timings.joinToString(",", "[", "]")
+            assertEquals("$shape must start with a zero-length silent interval", 0L, timings[0])
+            assertEquals("$shape must end on a haptic interval", 0, timings.size % 2)
+            for (index in timings.indices step 2) {
+                assertEquals("$shape silent slot $index", 0L, timings[index])
+            }
             for (index in timings.indices) {
-                if (index % 2 == 0 && timings[index] != 0L) problems += "$next: $shape silent slot $index is ${timings[index]}"
-                if (index % 2 == 1 && timings[index] <= 0L) problems += "$next: $shape haptic slot $index is ${timings[index]}"
+                if (index % 2 == 1) assertEquals("$shape haptic slot $index", true, timings[index] > 0L)
             }
         }
-        if (problems.isNotEmpty()) throw AssertionError(problems.joinToString(" | "))
     }
 }
