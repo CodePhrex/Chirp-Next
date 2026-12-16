@@ -73,7 +73,7 @@ class OrbHapticTransitionPolicyTest {
         val hapticSlots = timings.indices.filter { it % 2 == 1 }
         val silenceValues = silenceSlots.map { if (timings[it] == 0L) 0L else 2L }.toLongArray()
         val hapticValues = hapticSlots.map { if (timings[it] > 0L) 1L else 0L }.toLongArray()
-        assertArrayEquals("$state silence slots must be zero", silenceValues, LongArray(silenceSlots.size))
-        assertArrayEquals("$state haptic slots must be positive", hapticValues, LongArray(hapticSlots.size) { 1L })
+        assertArrayEquals("$state silence slots must be zero", LongArray(silenceSlots.size), silenceValues)
+        assertArrayEquals("$state haptic slots must be positive", LongArray(hapticSlots.size) { 1L }, hapticValues)
     }
 }
