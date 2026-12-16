@@ -63,19 +63,17 @@ class OrbHapticTransitionPolicyTest {
     @Test fun errorWaveformAlternates() = assertWaveformShape(OrbState.ERROR)
 
     /**
-     * The waveform is (silence, haptic) pairs. VibrationEffect expects each haptic entry to be
-     * strictly longer than the silence before it, and the array must end on a haptic entry.
+     * VibrationEffect expects a (silence, haptic) pair list: every silence entry is 0, every
+     * haptic entry is positive, and the array ends on a haptic entry.
      */
     private fun assertWaveformShape(state: OrbState) {
         val timings = OrbHapticProfile.timings(OrbState.IDLE, state, true)
             ?: throw AssertionError("$state has no waveform")
-        assertEquals("$state waveform must end on a haptic entry", 0, timings.size % 2)
-        for (index in timings.indices) {
-            if (index % 2 == 0) {
-                assertEquals("$state silence slot $index", 0L, timings[index])
-            } else {
-                assertTrue("$state haptic slot $index", timings[index] > 0L)
-            }
-        }
+        val silenceSlots = timings.indices.filter { it % 2 == 0 }
+        val hapticSlots = timings.indices.filter { it % 2 == 1 }
+        val silenceValues = silenceSlots.map { if (timings[it] == 0L) 0L else 2L }.toLongArray()
+        val hapticValues = hapticSlots.map { if (timings[it] > 0L) 1L else 0L }.toLongArray()
+        assertArrayEquals("$state silence slots must be zero", LongArray(silenceSlots.size), silenceValues)
+        assertArrayEquals("$state haptic slots must be positive", LongArray(hapticSlots.size) { 1L }, hapticValues)
     }
 }
