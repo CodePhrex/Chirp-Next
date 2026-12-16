@@ -42,6 +42,7 @@ class OrbHapticTransitionPolicyTest {
     @Test fun waveformsAlternateSilenceAndHaptics() {
         for ((next, timings) in pulses) {
             assertEquals("$next waveform must start with a zero-length silent interval", 0L, timings[0])
+            assertTrue("$next waveform must end on a haptic interval", timings.size % 2 == 0)
             for (index in timings.indices) {
                 if (index % 2 == 0) assertEquals("$next silent interval", 0L, timings[index])
                 else assertTrue("$next haptic interval must be positive", timings[index] > 0L)
