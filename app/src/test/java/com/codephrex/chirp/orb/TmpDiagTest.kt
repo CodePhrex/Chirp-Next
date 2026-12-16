@@ -8,8 +8,8 @@ class TmpDiagTest {
         for (s in OrbState.values()) {
             out.append(s).append('=')
             val t = OrbHapticProfile.timings(OrbState.IDLE, s, true)
-            out.append(if (t == null) "null" else t.joinToString(",", "[", "]")).append('\n')
+            out.append(if (t == null) "null" else t.joinToString(",", "[", "]")).append(' ')
         }
-        System.out.println("DIAG>>>" + out.toString().replace("\n", ";"))
+        throw AssertionError("DIAG " + out)
     }
 }
