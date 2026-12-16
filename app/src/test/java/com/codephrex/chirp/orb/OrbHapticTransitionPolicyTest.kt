@@ -40,9 +40,11 @@ class OrbHapticTransitionPolicyTest {
     }
 
     @Test fun waveformsAlternateSilenceAndHaptics() {
-        for ((next, timings) in pulses) {
+        for (next in pulses.keys) {
+            // Assert against the policy's own waveform, not a copy of it.
+            val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true) ?: continue
             assertEquals("$next waveform must start with a zero-length silent interval", 0L, timings[0])
-            assertTrue("$next waveform must end on a haptic interval", timings.size % 2 == 0)
+            assertEquals("$next waveform must end on a haptic interval", 0, timings.size % 2)
             for (index in timings.indices) {
                 if (index % 2 == 0) assertEquals("$next silent interval", 0L, timings[index])
                 else assertTrue("$next haptic interval must be positive", timings[index] > 0L)
