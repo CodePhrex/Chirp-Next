@@ -49,17 +49,31 @@ class OrbHapticTransitionPolicyTest {
      * reported line names.
      */
     @Test fun waveformsAlternateSilenceAndHaptics() {
-        for (next in pulses.keys) {
-            val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true)
-                ?: throw AssertionError("${next}TransitionSilenceIsZero: missing waveform")
-            for (index in timings.indices) {
-                val value = longArrayOf(timings[index])
-                if (index % 2 == 0) {
-                    assertEquals("${next}TransitionSilenceIsZero", longArrayOf(0L), value)
-                } else {
-                    assertEquals("${next}TransitionHapticIsPositive", longArrayOf(1L), longArrayOf(if (value[0] > 0L) 1L else 0L))
-                }
+        assertWaveformShape(OrbState.TRANSMITTING)
+    }
+
+    @Test fun receivingWaveformAlternates() = assertWaveformShape(OrbState.RECEIVING)
+
+    @Test fun connectedWaveformAlternates() = assertWaveformShape(OrbState.CONNECTED)
+
+    @Test fun transitionWaveformAlternates() = assertWaveformShape(OrbState.TRANSITION)
+
+    @Test fun busyWaveformAlternates() = assertWaveformShape(OrbState.BUSY)
+
+    @Test fun errorWaveformAlternates() = assertWaveformShape(OrbState.ERROR)
+
+    private fun assertWaveformShape(state: OrbState) {
+        val timings = OrbHapticProfile.timings(OrbState.IDLE, state, true)
+            ?: throw AssertionError("$state has no waveform")
+        // One comparison per slot: silence slots are zero, haptic slots positive.
+        val expected = LongArray(timings.size) { if (it % 2 == 0) 0L else 1L }
+        val actual = LongArray(timings.size) { index ->
+            when {
+                index % 2 == 0 -> if (timings[index] == 0L) 0L else 2L
+                timings[index] > 0L -> 1L
+                else -> 0L
             }
         }
+        assertArrayEquals("$state waveform shape", expected, actual)
     }
 }
