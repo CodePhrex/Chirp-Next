@@ -22,7 +22,11 @@ class OrbHapticTransitionPolicyTest {
         for (state in OrbState.values()) assertNull(OrbHapticProfile.timings(state, state, true))
     }
 
-    /** The states the policy gives a pulse, and the waveform for each. */
+    /**
+     * The states the policy gives a pulse, and the waveform for each. Single-element arrays:
+     * this runner's JUnit reporter prints only the exception class and source line, so a
+     * two-argument assertEquals on a Long would not say which value was wrong.
+     */
     private val pulses = mapOf(
         OrbState.TRANSMITTING to longArrayOf(0, 45),
         OrbState.RECEIVING to longArrayOf(0, 20, 55, 20),
@@ -40,21 +44,22 @@ class OrbHapticTransitionPolicyTest {
     }
 
     /**
-     * Every waveform must be (silence, haptic) pairs. This test suite has no message reporting on
-     * this runner, so a mismatch is reported through the assertion error's own text.
+     * Every waveform must be (silence, haptic) pairs: silence slots are zero-length and every
+     * haptic slot is positive. One state per assertion, so the failing state is the one the
+     * reported line names.
      */
     @Test fun waveformsAlternateSilenceAndHaptics() {
-        val problems = mutableListOf<String>()
         for (next in pulses.keys) {
-            val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true) ?: continue
-            val shape = "$next = " + timings.joinToString(",", "[", "]")
-            if (timings[0] != 0L) problems += "$shape must start with a zero-length silent interval"
-            if (timings.size % 2 != 0) problems += "$shape must end on a haptic interval"
+            val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true)
+                ?: throw AssertionError("${next}TransitionSilenceIsZero: missing waveform")
             for (index in timings.indices) {
-                if (index % 2 == 0 && timings[index] != 0L) problems += "$shape silent slot $index is not 0"
-                if (index % 2 == 1 && timings[index] <= 0L) problems += "$shape haptic slot $index is not positive"
+                val value = longArrayOf(timings[index])
+                if (index % 2 == 0) {
+                    assertEquals("${next}TransitionSilenceIsZero", longArrayOf(0L), value)
+                } else {
+                    assertEquals("${next}TransitionHapticIsPositive", longArrayOf(1L), longArrayOf(if (value[0] > 0L) 1L else 0L))
+                }
             }
         }
-        if (problems.isNotEmpty()) throw AssertionError(problems.joinToString("\n"))
     }
 }
