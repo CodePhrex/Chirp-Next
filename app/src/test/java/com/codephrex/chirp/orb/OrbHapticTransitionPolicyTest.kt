@@ -47,8 +47,13 @@ class OrbHapticTransitionPolicyTest {
             assertEquals("$next waveform must end on a haptic interval", 0, timings.size % 2)
             assertEquals("$next waveform must match the pinned profile", pulses.getValue(next).size, timings.size)
             for (index in timings.indices) {
-                if (index % 2 == 0) assertEquals("$next silent interval", 0L, timings[index])
-                else assertTrue("$next haptic interval must be positive", timings[index] > 0L)
+                // Diagnose the whole waveform: a bare index in the message is unreadable.
+                val shape = timings.joinToString(",", "[", "]")
+                if (index % 2 == 0) {
+                    assertEquals("$next silent interval at $index in $shape", 0L, timings[index])
+                } else {
+                    assertTrue("$next haptic interval at $index must be positive in $shape", timings[index] > 0L)
+                }
             }
         }
     }
