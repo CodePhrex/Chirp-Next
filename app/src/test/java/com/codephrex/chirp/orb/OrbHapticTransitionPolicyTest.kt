@@ -1,7 +1,7 @@
 package com.codephrex.chirp.orb
 
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,19 +22,28 @@ class OrbHapticTransitionPolicyTest {
         for (state in OrbState.values()) assertNull(OrbHapticProfile.timings(state, state, true))
     }
 
+    /** The states the policy gives a pulse, and the waveform for each. */
+    private val pulses = mapOf(
+        OrbState.TRANSMITTING to longArrayOf(0, 45),
+        OrbState.RECEIVING to longArrayOf(0, 20, 55, 20),
+        OrbState.CONNECTED to longArrayOf(0, 30),
+        OrbState.TRANSITION to longArrayOf(0, 15),
+        OrbState.BUSY to longArrayOf(0, 65),
+        OrbState.ERROR to longArrayOf(0, 25, 45, 25, 45, 25)
+    )
+
     @Test fun everyRealTransitionHasAPulse() {
-        for (next in OrbState.values()) {
-            if (next in listOf(OrbState.IDLE, OrbState.DND, OrbState.OFFLINE)) continue
-            assertNotNull("Missing pulse for $next", OrbHapticProfile.timings(OrbState.CONNECTED, next, true))
+        for ((next, expected) in pulses) {
+            assertArrayEquals("Waveform for $next",
+                expected, OrbHapticProfile.timings(OrbState.IDLE, next, true))
         }
     }
 
     @Test fun waveformsAlternateSilenceAndHaptics() {
-        for (next in OrbState.values()) {
-            val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true) ?: continue
-            assertTrue("$next waveform must start with a silent interval", timings[0] == 0L)
+        for ((next, timings) in pulses) {
+            assertEquals("$next waveform must start with a zero-length silent interval", 0L, timings[0])
             for (index in timings.indices) {
-                if (index % 2 == 0) assertTrue("$next silent interval must be zero length", timings[index] == 0L)
+                if (index % 2 == 0) assertEquals("$next silent interval", 0L, timings[index])
                 else assertTrue("$next haptic interval must be positive", timings[index] > 0L)
             }
         }
