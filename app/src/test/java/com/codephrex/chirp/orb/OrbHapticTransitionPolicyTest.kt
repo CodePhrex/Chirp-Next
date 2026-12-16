@@ -52,7 +52,7 @@ class OrbHapticTransitionPolicyTest {
                 if (index % 2 == 0) {
                     assertEquals("$next silent interval at $index in $shape", 0L, timings[index])
                 } else {
-                    assertTrue("$next haptic interval at $index must be positive in $shape", timings[index] > 0L)
+                    if (timings[index] <= 0L) throw AssertionError("$next haptic interval at $index is not positive in $shape")
                 }
             }
         }
