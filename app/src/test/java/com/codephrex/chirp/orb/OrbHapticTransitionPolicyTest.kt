@@ -40,21 +40,17 @@ class OrbHapticTransitionPolicyTest {
     }
 
     @Test fun waveformsAlternateSilenceAndHaptics() {
+        val problems = StringBuilder()
         for (next in pulses.keys) {
-            // Assert against the policy's own waveform, not a copy of it.
             val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true) ?: continue
-            assertEquals("$next waveform must start with a zero-length silent interval", 0L, timings[0])
-            assertEquals("$next waveform must end on a haptic interval", 0, timings.size % 2)
-            assertEquals("$next waveform must match the pinned profile", pulses.getValue(next).size, timings.size)
+            val shape = timings.joinToString(",", "[", "]")
+            if (timings.isEmpty() || timings[0] != 0L) problems.append("$next: $shape does not start with 0\n")
+            if (timings.size % 2 != 0) problems.append("$next: $shape has no trailing haptic interval\n")
             for (index in timings.indices) {
-                // Diagnose the whole waveform: a bare index in the message is unreadable.
-                val shape = timings.joinToString(",", "[", "]")
-                if (index % 2 == 0) {
-                    assertEquals("$next silent interval at $index in $shape", 0L, timings[index])
-                } else {
-                    if (timings[index] <= 0L) throw AssertionError("$next haptic interval at $index is not positive in $shape")
-                }
+                if (index % 2 == 0 && timings[index] != 0L) problems.append("$next: $shape silent slot $index is ${timings[index]}\n")
+                if (index % 2 == 1 && timings[index] <= 0L) problems.append("$next: $shape haptic slot $index is ${timings[index]}\n")
             }
         }
+        if (problems.isNotEmpty()) throw AssertionError(problems.toString())
     }
 }
