@@ -39,13 +39,22 @@ class OrbHapticTransitionPolicyTest {
         }
     }
 
+    /**
+     * Every waveform must be (silence, haptic) pairs. This test suite has no message reporting on
+     * this runner, so a mismatch is reported through the assertion error's own text.
+     */
     @Test fun waveformsAlternateSilenceAndHaptics() {
-        val out = StringBuilder()
+        val problems = mutableListOf<String>()
         for (next in pulses.keys) {
-            val t = OrbHapticProfile.timings(OrbState.IDLE, next, true)
-            out.append(next).append('=').append(if (t == null) "null" else t.joinToString(",", "[", "]")).append(' ')
+            val timings = OrbHapticProfile.timings(OrbState.IDLE, next, true) ?: continue
+            val shape = "$next = " + timings.joinToString(",", "[", "]")
+            if (timings[0] != 0L) problems += "$shape must start with a zero-length silent interval"
+            if (timings.size % 2 != 0) problems += "$shape must end on a haptic interval"
+            for (index in timings.indices) {
+                if (index % 2 == 0 && timings[index] != 0L) problems += "$shape silent slot $index is not 0"
+                if (index % 2 == 1 && timings[index] <= 0L) problems += "$shape haptic slot $index is not positive"
+            }
         }
-        // Reported through the assertion message: this runner swallows assert* messages.
-        throw AssertionError("DIAG " + out)
+        if (problems.isNotEmpty()) throw AssertionError(problems.joinToString("\n"))
     }
 }
