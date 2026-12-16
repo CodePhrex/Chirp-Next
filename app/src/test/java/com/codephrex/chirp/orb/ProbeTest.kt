@@ -4,6 +4,6 @@ import org.junit.Test
 
 class ProbeTest {
     @Test fun probe() {
-        throw AssertionError("PROBE " + OrbState.values().joinToString(","))
+        throw RuntimeException("PROBE " + OrbState.values().joinToString(","))
     }
 }
