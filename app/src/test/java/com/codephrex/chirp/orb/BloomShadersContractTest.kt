@@ -18,6 +18,11 @@ class BloomShadersContractTest {
     @Test fun everyStageIsGles3() {
         for ((name, source) in sources) {
             assertTrue("$name must declare #version 300 es", source.startsWith("#version 300 es"))
+        }
+    }
+
+    @Test fun fragmentStagesWriteFragColor() {
+        for ((name, source) in sources.drop(1)) {
             assertTrue("$name must write fragColor", source.contains("fragColor"))
         }
     }
