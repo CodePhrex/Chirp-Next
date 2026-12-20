@@ -10,6 +10,15 @@ import javax.microedition.khronos.opengles.GL10
 
 /** GL-thread owned renderer; a new context recreates all GPU objects. */
 internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfaceView.Renderer {
+    companion object {
+        /** Luminance above which the bloom extraction starts to contribute. */
+        const val BLOOM_THRESHOLD = 0.72f
+        /** Bloom add-on weight in the composite. */
+        const val BLOOM_STRENGTH = 0.9f
+        /** Exposure fed to the composite tone map. */
+        const val BLOOM_EXPOSURE = 1.25f
+    }
+
     data class Audio(val amplitude: Float = 0f, val low: Float = 0f,
                      val mid: Float = 0f, val high: Float = 0f)
     data class Diagnostics(val gpu: String = "Initializing", val fps: Float = 0f)
@@ -29,8 +38,29 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     private var haloAspect = 1f
     private var haloGeometryLocation = -1
     private var haloColorLocation = -1
+    // Offscreen targets: the orb renders into a linear RGBA8 scene, the bloom chain into a
+    // quarter-resolution pair, and the composite pass writes the screen.
+    private var sceneFbo = 0
+    private var sceneTexture = 0
+    private var bloomFbo = IntArray(2)
+    private var bloomTexture = IntArray(2)
+    private var bloomProgram = 0
+    private var extractLocation = -1
+    private var blurLocation = -1
+    private var compositeProgram = 0
+    private var compositeSceneLocation = -1
+    private var compositeBloomLocation = -1
+    private var compositeStrengthLocation = -1
+    private var compositeExposureLocation = -1
+    private var extractThresholdLocation = -1
+    private var blurSourceLocation = -1
+    private var bloomWidth = 1
+    private var bloomHeight = 1
+    private var viewWidth = 1
+    private var viewHeight = 1
     private val buffers = IntArray(2)
     private val vao = IntArray(1)
+    private val emptyVao = IntArray(1)
     private var count = 0
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
@@ -56,11 +86,36 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         return id
     }
 
+    /** Compile and link a fullscreen post-processing program. */
+    private fun link(vertexSource: String, fragmentSource: String): Int {
+        val v = shader(GL.GL_VERTEX_SHADER, vertexSource)
+        var f = 0
+        try {
+            f = shader(GL.GL_FRAGMENT_SHADER, fragmentSource)
+            val program = GL.glCreateProgram()
+            check(program != 0)
+            GL.glAttachShader(program, v)
+            GL.glAttachShader(program, f)
+            GL.glLinkProgram(program)
+            val status = IntArray(1)
+            GL.glGetProgramiv(program, GL.GL_LINK_STATUS, status, 0)
+            check(status[0] != 0) { GL.glGetProgramInfoLog(program) }
+            return program
+        } finally {
+            GL.glDeleteShader(v)
+            if (f != 0) GL.glDeleteShader(f)
+        }
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         program = 0
         haloProgram = 0
+        bloomProgram = 0
+        compositeProgram = 0
         buffers.fill(0)
         vao.fill(0)
+        emptyVao.fill(0)
+        releaseTargets()
         uniforms.clear()
         var vertex = 0
         var fragment = 0
@@ -112,6 +167,16 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
                 GL.glDeleteShader(hv)
                 if (hf != 0) GL.glDeleteShader(hf)
             }
+            bloomProgram = link(BloomShaders.vertex, BloomShaders.extract)
+            blurLocation = GL.glGetUniformLocation(bloomProgram, "uTexelDirection").also { check(it >= 0) }
+            extractLocation = GL.glGetUniformLocation(bloomProgram, "uScene").also { check(it >= 0) }
+            extractThresholdLocation = GL.glGetUniformLocation(bloomProgram, "uThreshold").also { check(it >= 0) }
+            blurSourceLocation = GL.glGetUniformLocation(bloomProgram, "uSource").also { check(it >= 0) }
+            compositeProgram = link(BloomShaders.vertex, BloomShaders.composite)
+            compositeSceneLocation = GL.glGetUniformLocation(compositeProgram, "uScene").also { check(it >= 0) }
+            compositeBloomLocation = GL.glGetUniformLocation(compositeProgram, "uBloom").also { check(it >= 0) }
+            compositeStrengthLocation = GL.glGetUniformLocation(compositeProgram, "uBloomStrength").also { check(it >= 0) }
+            compositeExposureLocation = GL.glGetUniformLocation(compositeProgram, "uExposure").also { check(it >= 0) }
             val mesh = LiquidMesh.sphere()
             count = mesh.indices.size
             val vertices = ByteBuffer.allocateDirect(mesh.positions.size * 4)
@@ -121,6 +186,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
                 .order(ByteOrder.nativeOrder()).asShortBuffer()
             indices.put(mesh.indices).position(0)
             GL.glGenVertexArrays(1, vao, 0)
+            GL.glGenVertexArrays(1, emptyVao, 0)
+            check(vao[0] != 0 && emptyVao[0] != 0) { "Vertex array allocation failed" }
             GL.glGenBuffers(2, buffers, 0)
             GL.glBindVertexArray(vao[0])
             GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers[0])
@@ -149,6 +216,9 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GL.glViewport(0, 0, width, height)
+        viewWidth = width.coerceAtLeast(1)
+        viewHeight = height.coerceAtLeast(1)
+        createTargets(viewWidth, viewHeight)
         val aspect = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
         haloAspect = aspect
         val scale = maxOf(1f, 1f / aspect)
@@ -158,10 +228,71 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         Matrix.multiplyMM(mvp, 0, projection, 0, view, 0)
     }
 
+    /**
+     * Scene target at view resolution (linear colour, RGBA8) and a quarter-resolution pair for
+     * the separable bloom blur. Released and recreated on every surface change.
+     */
+    private fun createTargets(width: Int, height: Int) {
+        releaseTargets()
+        sceneTexture = createTexture(width, height)
+        sceneFbo = createFramebuffer(sceneTexture)
+        bloomWidth = (width / 4).coerceAtLeast(1)
+        bloomHeight = (height / 4).coerceAtLeast(1)
+        for (i in 0 until 2) {
+            bloomTexture[i] = createTexture(bloomWidth, bloomHeight)
+            bloomFbo[i] = createFramebuffer(bloomTexture[i])
+        }
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+    }
+
+    private fun createTexture(width: Int, height: Int): Int {
+        val ids = IntArray(1)
+        GL.glGenTextures(1, ids, 0)
+        check(ids[0] != 0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, ids[0])
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, width, height, 0,
+            GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, null)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        return ids[0]
+    }
+
+    private fun createFramebuffer(texture: Int): Int {
+        val ids = IntArray(1)
+        GL.glGenFramebuffers(1, ids, 0)
+        check(ids[0] != 0)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, ids[0])
+        GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0,
+            GL.GL_TEXTURE_2D, texture, 0)
+        check(GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) == GL.GL_FRAMEBUFFER_COMPLETE) {
+            "Framebuffer incomplete"
+        }
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        return ids[0]
+    }
+
+    private fun releaseTargets() {
+        if (sceneFbo != 0) GL.glDeleteFramebuffers(1, intArrayOf(sceneFbo), 0)
+        if (sceneTexture != 0) GL.glDeleteTextures(1, intArrayOf(sceneTexture), 0)
+        if (bloomFbo[0] != 0) GL.glDeleteFramebuffers(2, bloomFbo, 0)
+        if (bloomTexture[0] != 0) GL.glDeleteTextures(2, bloomTexture, 0)
+        sceneFbo = 0
+        sceneTexture = 0
+        bloomFbo.fill(0)
+        bloomTexture.fill(0)
+    }
+
     private fun normalized(value: Float) = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
     override fun onDrawFrame(gl: GL10?) {
+        if (program == 0 || sceneFbo == 0) return
+        // Everything the orb draws lands in a linear offscreen target; the last pass maps it
+        // to the screen through bloom and the sRGB transfer curve.
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, sceneFbo)
+        GL.glViewport(0, 0, viewWidth, viewHeight)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT or GL.GL_DEPTH_BUFFER_BIT)
-        if (program == 0) return
         val frame = audio
         val now = System.nanoTime()
         val dt = ((now - lastFrame) / 1e9).toFloat().coerceIn(0f, 0.1f)
@@ -212,11 +343,12 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         val radius = 1f / (kotlin.math.sqrt(eyeDistance*eyeDistance-1f)*0.36397023f)
         GL.glUniform2f(haloGeometryLocation,haloAspect,radius)
         GL.glUniform4f(haloColorLocation,(rgb shr 16 and 255)/255f,(rgb shr 8 and 255)/255f,(rgb and 255)/255f,activity*(0.08f+0.24f*amplitude))
-        GL.glBindVertexArray(vao[0])
+        GL.glBindVertexArray(emptyVao[0])
         GL.glDrawArrays(GL.GL_TRIANGLES,0,3)
         GL.glBindVertexArray(0)
         GL.glDisable(GL.GL_BLEND)
         GL.glEnable(GL.GL_DEPTH_TEST)
+        drawPostProcess()
         sampleFrames++
         val elapsed = System.nanoTime() - sampleStart
         if (elapsed >= 1_000_000_000L) {
@@ -226,14 +358,71 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         }
     }
 
+    /**
+     * Extract bright areas at quarter resolution, blur them in two separable passes, then
+     * composite scene + bloom with the sRGB transfer curve. Binds framebuffer 0 at the end.
+     */
+    private fun drawPostProcess() {
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glBindVertexArray(emptyVao[0])
+
+        // Extract: scene -> bloom[0].
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, bloomFbo[0])
+        GL.glViewport(0, 0, bloomWidth, bloomHeight)
+        GL.glUseProgram(bloomProgram)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, sceneTexture)
+        GL.glUniform1i(extractLocation, 0)
+        GL.glUniform1f(extractThresholdLocation, BLOOM_THRESHOLD)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        // Blur horizontally: bloom[0] -> bloom[1].
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, bloomFbo[1])
+        GL.glBindTexture(GL.GL_TEXTURE_2D, bloomTexture[0])
+        GL.glUniform1i(blurSourceLocation, 0)
+        GL.glUniform2f(blurLocation, 1f / bloomWidth, 0f)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        // Blur vertically: bloom[1] -> bloom[0].
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, bloomFbo[0])
+        GL.glBindTexture(GL.GL_TEXTURE_2D, bloomTexture[1])
+        GL.glUniform2f(blurLocation, 0f, 1f / bloomHeight)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        // Composite: scene + bloom -> screen.
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        GL.glViewport(0, 0, viewWidth, viewHeight)
+        GL.glUseProgram(compositeProgram)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, sceneTexture)
+        GL.glUniform1i(compositeSceneLocation, 0)
+        GL.glActiveTexture(GL.GL_TEXTURE1)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, bloomTexture[0])
+        GL.glUniform1i(compositeBloomLocation, 1)
+        GL.glUniform1f(compositeStrengthLocation, BLOOM_STRENGTH)
+        GL.glUniform1f(compositeExposureLocation, BLOOM_EXPOSURE)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        GL.glBindVertexArray(0)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+    }
+
     /** Call only on the GL thread with the owning context current. */
     fun release() {
         if (program != 0) GL.glDeleteProgram(program)
         if (haloProgram != 0) GL.glDeleteProgram(haloProgram)
+        if (bloomProgram != 0) GL.glDeleteProgram(bloomProgram)
+        if (compositeProgram != 0) GL.glDeleteProgram(compositeProgram)
+        releaseTargets()
         GL.glDeleteBuffers(2, buffers, 0)
         GL.glDeleteVertexArrays(1, vao, 0)
+        GL.glDeleteVertexArrays(1, emptyVao, 0)
         program = 0
         buffers.fill(0)
         vao.fill(0)
+        emptyVao.fill(0)
     }
 }
