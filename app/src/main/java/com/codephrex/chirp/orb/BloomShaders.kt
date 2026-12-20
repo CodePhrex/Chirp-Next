@@ -57,9 +57,12 @@ internal object BloomShaders {
         void main() {
             vec3 linear = max(texture(uScene,uv).rgb+
                 texture(uBloom,uv).rgb*clamp(uBloomStrength,0.0,2.0),vec3(0.0));
-            vec3 mapped = 1.0-exp(-linear*clamp(uExposure,0.01,8.0));
-            vec3 srgb = mix(12.92*mapped,1.055*pow(mapped,vec3(1.0/2.4))-0.055,
-                step(vec3(0.0031308),mapped));
+            vec3 mapped = clamp(1.0-exp(-linear*clamp(uExposure,0.01,8.0)),0.0,1.0);
+            // The sRGB transfer curve is only defined on 0..1; an unclamped mapped value fed to
+            // pow() would be NaN for the negative base below the linear toe.
+            vec3 safe = max(mapped,vec3(0.0));
+            vec3 srgb = mix(12.92*safe,1.055*pow(safe,vec3(1.0/2.4))-0.055,
+                step(vec3(0.0031308),safe));
             fragColor = vec4(clamp(srgb,0.0,1.0),1.0);
         }
     """.trimIndent()
