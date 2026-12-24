@@ -134,6 +134,9 @@ class MainActivity : ComponentActivity() {
                         preferences.edit().putInt("haptic_intensity", hapticIntensity).apply()
                     }, valueRange = 1f..100f, enabled = hapticsEnabled,
                         modifier = Modifier.padding(horizontal = 16.dp))
+                    Text("Only devices with amplitude control honour this; others pulse at their fixed strength.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp))
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
                     } else {
