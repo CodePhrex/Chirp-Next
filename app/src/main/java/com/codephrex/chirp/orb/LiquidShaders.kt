@@ -73,7 +73,7 @@ internal object LiquidShaders {
             vec3 halfVector = normalize(v + normalize(vec3(-0.55,0.75,0.65)));
             float specular = pow(max(dot(n,halfVector),0.0),72.0);
             color += vec3(0.75,0.90,1.0)*specular*0.65;
-            // Surface-local glow approximation; no external bloom pass.
+            // Surface-local illumination feeds the external bloom pass.
             float edge = 1.0 - clamp(dot(n,v),0.0,1.0);
             float glow = pow(edge,3.0) * (0.18 + 0.55*energy) * uActivity;
             float core = exp(-3.5*dot(p.xy,p.xy));
@@ -84,9 +84,9 @@ internal object LiquidShaders {
             float front = distanceToTouch-age*1.4;
             float pulse = exp(-80.0*front*front)*exp(-2.5*age);
             color += uStateColor*pulse*0.8*uActivity;
-            color = max(color, vec3(0.0));
-            color = color / (vec3(1.0) + color * 0.35);
-            fragColor = vec4(clamp(color,0.0,1.0),1.0);
+            // Keep overbright linear highlights intact for HDR extraction.
+            // The composite owns tone mapping and the display transfer curve.
+            fragColor = vec4(max(color,vec3(0.0)),1.0);
         }
     """.trimIndent()
 }

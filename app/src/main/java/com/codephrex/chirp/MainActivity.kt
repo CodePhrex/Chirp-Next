@@ -174,6 +174,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text("GPU: " + diagnostics.gpu, style = MaterialTheme.typography.bodySmall)
+                        Text("Pipeline: " + diagnostics.pipeline, style = MaterialTheme.typography.bodySmall)
                         Text("Draw callbacks/s: " + diagnostics.fps.toInt() + " / target " + fps, style = MaterialTheme.typography.bodySmall)
                         Row { Switch(checked = haptics, onCheckedChange = { haptics = it }); Text("Touch haptics", Modifier.padding(12.dp)) }
                         Row { Switch(checked = liveMic, onCheckedChange = { enabled ->
