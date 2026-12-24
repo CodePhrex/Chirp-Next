@@ -14,7 +14,10 @@ allocation reports a renderer error rather than drawing to an incomplete target.
 
 The Lab reports the selected format. Android runtime QA must observe an
 `ORB_FRAME_OK` log from a completed error-free GL pass chain, in addition to its
-existing launch, process, UI, crash and screenshot checks. This is a smoke gate,
+existing launch, process, UI, crash and screenshot checks. The latest reported
+viewport must be square within two pixels and at least 160 × 160 physical pixels
+on the hosted emulator. The Lab uses a bounded square GPU surface and scrolling
+controls, with the approved foreground color supplied by a themed Surface. This is a smoke gate,
 not physical-device or visual acceptance. Both precision tiers, all state colors,
 real-device throughput, lifecycle changes and reference fidelity still require
 targeted acceptance testing. The approved sphere geometry, interactions, and

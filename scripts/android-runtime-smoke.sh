@@ -21,7 +21,12 @@ adb pull /sdcard/chirp-window.xml qa-evidence/window.xml
 grep -q 'SIGNATURE COLLECTION' qa-evidence/window.xml
 # UI labels alone cannot establish that the GL thread rendered a frame.
 adb logcat -d -s ChirpOrbRenderer:I '*:S' > qa-evidence/renderer.txt
-grep -Eq 'ORB_FRAME_OK (HDR RGBA16F|LDR RGBA8) [1-9][0-9]*x[1-9][0-9]*' qa-evidence/renderer.txt
+frame="$(grep -E 'ORB_FRAME_OK (HDR RGBA16F|LDR RGBA8) [1-9][0-9]*x[1-9][0-9]*' qa-evidence/renderer.txt | tail -n 1)"
+echo "$frame"
+size="${frame##* }"
+IFS=x read -r width height <<< "$size"
+# A tiny or non-square viewport is not an acceptable signature-orb render on the QA device.
+(( width >= 160 && height >= 160 && width - height <= 2 && height - width <= 2 ))
 if grep -q 'Renderer error:' qa-evidence/window.xml; then exit 1; fi
 adb logcat -d -b crash > qa-evidence/crash.txt
 if grep -q 'com.codephrex.chirp.next' qa-evidence/crash.txt; then exit 1; fi

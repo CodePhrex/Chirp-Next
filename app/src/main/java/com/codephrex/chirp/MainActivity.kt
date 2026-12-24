@@ -20,7 +20,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.codephrex.chirp.orb.LiquidRenderer
@@ -82,13 +84,17 @@ class MainActivity : ComponentActivity() {
         val supported = manager.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
         setContent {
             MaterialTheme(colorScheme = ChirpColors) {
-                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground) {
+                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 16.dp)) {
                     var destination by remember { mutableStateOf("Chirp") }
-                    Column(Modifier.weight(1f)) {
+                    // Controls scroll below the orb rather than consuming its render height.
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(top = 12.dp, bottom = 8.dp)) {
                     if (destination == "Chirp") {
                     Text("Chirp!", style = MaterialTheme.typography.headlineLarge)
                     Text("SIGNATURE COLLECTION / AQUA", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
-                    Text("GPU preview • hold orb for simulated illumination")
+                    Text("Hold orb to preview illumination", style = MaterialTheme.typography.bodySmall)
                     var selected by remember { mutableStateOf(OrbState.IDLE) }
                     var amplitude by remember { mutableStateOf(0f) }
                     var fps by remember { mutableStateOf(30) }
@@ -105,8 +111,9 @@ class MainActivity : ComponentActivity() {
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
                     } else {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         AndroidView(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f),
                             onRelease = { view ->
                                 renderer?.touching = false
                                 stopMic()
@@ -153,6 +160,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
+                        }
                         Box {
                             OutlinedButton(onClick = { expanded = true }) { Text("Simulated state: " + selected.name) }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -202,6 +210,7 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(selected = destination == item, onClick = { destination = item }, icon = { Text(when(item) { "Home" -> "⌂"; "Chirp" -> "◉"; "Recent" -> "◷"; else -> "≋" }) }, label = { Text(item) })
                         }
                     }
+                }
                 }
             }
         }
