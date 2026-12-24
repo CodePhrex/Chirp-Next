@@ -3,6 +3,7 @@ package com.codephrex.chirp.orb
 import android.opengl.GLES30 as GL
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
@@ -15,11 +16,19 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         const val VERTICAL_FOV_DEGREES = 40f
         /** Camera distance for a square viewport; widened for portrait so the sphere still fits. */
         const val BASE_EYE_DISTANCE = 4.5f
+        /** Luminance above which the bloom extraction starts to contribute. */
+        const val BLOOM_THRESHOLD = 0.72f
+        /** Bloom add-on weight in the composite. */
+        const val BLOOM_STRENGTH = 0.9f
+        /** Exposure fed to the composite tone map. */
+        const val BLOOM_EXPOSURE = 1.25f
+        private const val TAG = "ChirpOrbRenderer"
     }
 
     data class Audio(val amplitude: Float = 0f, val low: Float = 0f,
                      val mid: Float = 0f, val high: Float = 0f)
-    data class Diagnostics(val gpu: String = "Initializing", val fps: Float = 0f)
+    data class Diagnostics(val gpu: String = "Initializing", val fps: Float = 0f,
+                           val pipeline: String = "Initializing")
     @Volatile var diagnostics = Diagnostics()
         private set
     private var sampleStart = 0L
@@ -36,6 +45,26 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
     private var haloAspect = 1f
     private var haloGeometryLocation = -1
     private var haloColorLocation = -1
+    // The scene has depth; the quarter-resolution bloom pair does not need it.
+    private var scene = HdrTarget()
+    private var bloom = Array(2) { HdrTarget() }
+    private var pipeline: HdrTarget.Format? = null
+    private var firstFramePending = true
+    private var extractProgram = 0
+    private var blurProgram = 0
+    private var extractLocation = -1
+    private var blurLocation = -1
+    private var compositeProgram = 0
+    private var compositeSceneLocation = -1
+    private var compositeBloomLocation = -1
+    private var compositeStrengthLocation = -1
+    private var compositeExposureLocation = -1
+    private var extractThresholdLocation = -1
+    private var blurSourceLocation = -1
+    private var bloomWidth = 1
+    private var bloomHeight = 1
+    private var viewWidth = 1
+    private var viewHeight = 1
     private val buffers = IntArray(2)
     private val vao = IntArray(1)
     private val emptyVao = IntArray(1)
@@ -64,12 +93,45 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         return id
     }
 
+    /** Compile and link a fullscreen post-processing program. */
+    private fun link(vertexSource: String, fragmentSource: String): Int {
+        val v = shader(GL.GL_VERTEX_SHADER, vertexSource)
+        var f = 0
+        try {
+            f = shader(GL.GL_FRAGMENT_SHADER, fragmentSource)
+            val program = GL.glCreateProgram()
+            check(program != 0)
+            GL.glAttachShader(program, v)
+            GL.glAttachShader(program, f)
+            GL.glLinkProgram(program)
+            val status = IntArray(1)
+            GL.glGetProgramiv(program, GL.GL_LINK_STATUS, status, 0)
+            if (status[0] == 0) {
+                val log = GL.glGetProgramInfoLog(program)
+                GL.glDeleteProgram(program)
+                error("Program link: $log")
+            }
+            return program
+        } finally {
+            GL.glDeleteShader(v)
+            if (f != 0) GL.glDeleteShader(f)
+        }
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         program = 0
         haloProgram = 0
+        extractProgram = 0
+        blurProgram = 0
+        compositeProgram = 0
         buffers.fill(0)
         vao.fill(0)
         emptyVao.fill(0)
+        // GPU names from a lost context must not be deleted in its replacement.
+        scene = HdrTarget()
+        bloom = Array(2) { HdrTarget() }
+        pipeline = null
+        firstFramePending = true
         uniforms.clear()
         var vertex = 0
         var fragment = 0
@@ -126,6 +188,17 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
                 GL.glDeleteShader(hv)
                 if (hf != 0) GL.glDeleteShader(hf)
             }
+            extractProgram = link(BloomShaders.vertex, BloomShaders.extract)
+            extractLocation = GL.glGetUniformLocation(extractProgram, "uScene").also { check(it >= 0) }
+            extractThresholdLocation = GL.glGetUniformLocation(extractProgram, "uThreshold").also { check(it >= 0) }
+            blurProgram = link(BloomShaders.vertex, BloomShaders.blur)
+            blurLocation = GL.glGetUniformLocation(blurProgram, "uTexelDirection").also { check(it >= 0) }
+            blurSourceLocation = GL.glGetUniformLocation(blurProgram, "uSource").also { check(it >= 0) }
+            compositeProgram = link(BloomShaders.vertex, BloomShaders.composite)
+            compositeSceneLocation = GL.glGetUniformLocation(compositeProgram, "uScene").also { check(it >= 0) }
+            compositeBloomLocation = GL.glGetUniformLocation(compositeProgram, "uBloom").also { check(it >= 0) }
+            compositeStrengthLocation = GL.glGetUniformLocation(compositeProgram, "uBloomStrength").also { check(it >= 0) }
+            compositeExposureLocation = GL.glGetUniformLocation(compositeProgram, "uExposure").also { check(it >= 0) }
             val mesh = LiquidMesh.sphere()
             count = mesh.indices.size
             val vertices = ByteBuffer.allocateDirect(mesh.positions.size * 4)
@@ -147,7 +220,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, count * 2, indices, GL.GL_STATIC_DRAW)
             GL.glBindVertexArray(0)
             GL.glEnable(GL.GL_DEPTH_TEST)
-            GL.glClearColor(0.008f, 0.027f, 0.067f, 1f)
+            // Inverse exposure and sRGB transfer for the approved #020711 backdrop.
+            GL.glClearColor(0.00049f, 0.00170f, 0.00450f, 1f)
             check(GL.glGetError() == GL.GL_NO_ERROR) { "GPU initialization failed" }
             lastFrame = System.nanoTime()
             animationTime = 0f
@@ -165,7 +239,17 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GL.glViewport(0, 0, width, height)
-        val aspect = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
+        viewWidth = width.coerceAtLeast(1)
+        viewHeight = height.coerceAtLeast(1)
+        if (program == 0) return
+        try {
+            createTargets(viewWidth, viewHeight)
+        } catch (e: Exception) {
+            release()
+            onFailure(e.message ?: "Render target allocation failed")
+            return
+        }
+        val aspect = viewWidth.toFloat() / viewHeight
         haloAspect = aspect
         val scale = maxOf(1f, 1f / aspect)
         Matrix.perspectiveM(projection, 0, VERTICAL_FOV_DEGREES, aspect, 0.1f, 30f)
@@ -181,10 +265,43 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         return (1f / (distance * tangent)).coerceIn(0f, 1f)
     }
 
+    /** Try one complete precision tier at a time so no pass samples a partial allocation. */
+    private fun createTargets(width: Int, height: Int) {
+        releaseTargets()
+        bloomWidth = (width / 4).coerceAtLeast(1)
+        bloomHeight = (height / 4).coerceAtLeast(1)
+        val chosen = if (allocateTargets(width, height, HdrTarget.Format.HDR)) {
+            HdrTarget.Format.HDR
+        } else {
+            Log.w(TAG, "RGBA16F unavailable; trying RGBA8")
+            releaseTargets()
+            check(allocateTargets(width, height, HdrTarget.Format.LDR)) {
+                "Neither HDR nor RGBA8 render targets available"
+            }
+            HdrTarget.Format.LDR
+        }
+        pipeline = chosen
+        firstFramePending = true
+        diagnostics = diagnostics.copy(pipeline = chosen.label)
+    }
+
+    private fun allocateTargets(width: Int, height: Int, format: HdrTarget.Format): Boolean =
+        scene.allocate(width, height, format, withDepth = true) &&
+            bloom.all { it.allocate(bloomWidth, bloomHeight, format, withDepth = false) }
+
+    private fun releaseTargets() {
+        scene.release()
+        bloom.forEach { it.release() }
+        pipeline = null
+    }
+
     private fun normalized(value: Float) = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
     override fun onDrawFrame(gl: GL10?) {
+        val activePipeline = pipeline ?: return
+        if (program == 0 || !scene.bind()) return
+        // Everything the orb draws lands in a linear offscreen target with real depth.
+        GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT or GL.GL_DEPTH_BUFFER_BIT)
-        if (program == 0) return
         val frame = audio
         val now = System.nanoTime()
         val dt = ((now - lastFrame) / 1e9).toFloat().coerceIn(0f, 0.1f)
@@ -244,6 +361,17 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
             GL.glDisable(GL.GL_BLEND)
             GL.glEnable(GL.GL_DEPTH_TEST)
         }
+        drawPostProcess()
+        if (firstFramePending) {
+            val error = GL.glGetError()
+            if (error != GL.GL_NO_ERROR) {
+                release()
+                onFailure("Post-processing draw failed: GL error 0x" + error.toString(16))
+                return
+            }
+            firstFramePending = false
+            Log.i(TAG, "ORB_FRAME_OK ${activePipeline.label} ${viewWidth}x${viewHeight}")
+        }
         sampleFrames++
         val elapsed = System.nanoTime() - sampleStart
         if (elapsed >= 1_000_000_000L) {
@@ -253,10 +381,67 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         }
     }
 
+    /**
+     * Extract bright areas at quarter resolution, blur them in two separable passes, then
+     * composite scene + bloom with the sRGB transfer curve. Binds framebuffer 0 at the end.
+     */
+    private fun drawPostProcess() {
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glBindVertexArray(emptyVao[0])
+
+        // Extract: scene -> bloom[0].
+        bloom[0].bind()
+        GL.glUseProgram(extractProgram)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, scene.colorTexture)
+        GL.glUniform1i(extractLocation, 0)
+        GL.glUniform1f(extractThresholdLocation, BLOOM_THRESHOLD)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        // Blur horizontally: bloom[0] -> bloom[1].
+        bloom[1].bind()
+        GL.glUseProgram(blurProgram)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, bloom[0].colorTexture)
+        GL.glUniform1i(blurSourceLocation, 0)
+        GL.glUniform2f(blurLocation, 1f / bloomWidth, 0f)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        // Blur vertically: bloom[1] -> bloom[0].
+        bloom[0].bind()
+        GL.glBindTexture(GL.GL_TEXTURE_2D, bloom[1].colorTexture)
+        GL.glUniform2f(blurLocation, 0f, 1f / bloomHeight)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        // Composite: scene + bloom -> screen.
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        GL.glViewport(0, 0, viewWidth, viewHeight)
+        GL.glUseProgram(compositeProgram)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, scene.colorTexture)
+        GL.glUniform1i(compositeSceneLocation, 0)
+        GL.glActiveTexture(GL.GL_TEXTURE1)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, bloom[0].colorTexture)
+        GL.glUniform1i(compositeBloomLocation, 1)
+        GL.glUniform1f(compositeStrengthLocation, BLOOM_STRENGTH)
+        GL.glUniform1f(compositeExposureLocation, BLOOM_EXPOSURE)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0) // texture unit 1
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        GL.glBindVertexArray(0)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+    }
+
     /** Call only on the GL thread with the owning context current. */
     fun release() {
         if (program != 0) GL.glDeleteProgram(program)
         if (haloProgram != 0) GL.glDeleteProgram(haloProgram)
+        if (extractProgram != 0) GL.glDeleteProgram(extractProgram)
+        if (blurProgram != 0) GL.glDeleteProgram(blurProgram)
+        if (compositeProgram != 0) GL.glDeleteProgram(compositeProgram)
+        releaseTargets()
         GL.glDeleteBuffers(2, buffers, 0)
         GL.glDeleteVertexArrays(1, vao, 0)
         GL.glDeleteVertexArrays(1, emptyVao, 0)
@@ -264,6 +449,9 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         haloProgram = 0
         haloGeometryLocation = -1
         haloColorLocation = -1
+        extractProgram = 0
+        blurProgram = 0
+        compositeProgram = 0
         buffers.fill(0)
         vao.fill(0)
         emptyVao.fill(0)
