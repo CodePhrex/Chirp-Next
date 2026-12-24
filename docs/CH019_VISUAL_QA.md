@@ -1,0 +1,3 @@
+# CH-019 visual QA — 2026-11-28
+
+PR #12 remains gated on owner visual acceptance. Source contract tests added at 36351b1; these detect removal of shader interfaces and optical stages, not numerical or GPU correctness. Fresh CI required. PR #13 independently passed assembleDebug, testDebugUnitTest and lintDebug in run 46180256318; artifact 15277097770 is viewport-only, not combined optics. Remote Android SDK adb reports no attached devices. Original PNGs remain outstanding; no substitute artwork accepted. Next: validate new CI, combine eligible changes only after acceptance, capture actual emulator frames and validate audio/haptics on hardware.

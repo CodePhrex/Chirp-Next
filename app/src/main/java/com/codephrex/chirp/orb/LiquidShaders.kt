@@ -35,31 +35,47 @@ internal object LiquidShaders {
         uniform float uActivity;
         uniform vec3 uTouchRipple;
         out vec4 fragColor;
+        // Analytic studio environment, not a captured HDR environment map.
         vec3 environment(vec3 d) {
-            float strip = pow(max(0.0, dot(d, normalize(vec3(-0.6,0.8,0.4)))), 24.0);
-            float rim = pow(max(0.0, dot(d, normalize(vec3(0.7,-0.2,0.5)))), 10.0);
-            return vec3(0.008,0.025,0.07) + vec3(0.65,0.85,1.0)*strip
-                + vec3(0.02,0.45,0.9)*rim;
+            d = normalize(d);
+            float key = pow(max(0.0, dot(d, normalize(vec3(-0.45,0.65,0.65)))), 12.0);
+            // GLSL pow is undefined for a negative base; d.x+0.38 is negative over most of the sphere.
+            float stripOffset = d.x+0.38;
+            float strip = exp(-36.0*stripOffset*stripOffset)*smoothstep(-0.15,0.65,d.y);
+            float fill = pow(max(0.0, dot(d, normalize(vec3(0.8,-0.35,0.45)))), 8.0);
+            return vec3(0.015,0.045,0.11) + vec3(2.4,3.2,4.0)*key
+                + vec3(0.65,1.5,2.2)*strip + vec3(0.05,0.65,1.8)*fill;
         }
         void main() {
-            vec3 n = normalize(vSurface);
+            // #12 optics base with main's surface-local glow, caustics and touch ripple, plus the
+            // CH-019 correctness fixes: a degenerate derivative normal cannot become NaN, entry
+            // total internal reflection is handled, and the gamma input is clamped.
+            vec3 n = normalize(cross(dFdx(vSurface), dFdy(vSurface)));
+            if (dot(n,n)<0.5) n = normalize(vSurface);
             if (dot(n,vSurface)<0.0) n = -n;
             vec3 v = normalize(uEye-vSurface);
-            float f = 0.02+0.98*pow(1.0-clamp(dot(n,v),0.0,1.0),5.0);
+            float nv = clamp(dot(n,v),0.0,1.0);
+            float f = 0.0204+0.9796*pow(1.0-nv,5.0);
+            vec3 ray = refract(-v,n,1.0/1.333);
+            if (dot(ray,ray)<0.001) ray = reflect(-v,n);
+            // Approximate exit surface with a sphere of the local radius; the deformed mesh is not
+            // ray traced, so the exit point is approximate near the limb.
+            float surfaceRadius = length(vSurface);
+            float travel = max(0.0,-2.0*surfaceRadius*dot(normalize(vSurface),ray));
+            vec3 exitNormal = normalize(vSurface+travel*ray);
+            vec3 exitRay = refract(ray,-exitNormal,1.333);
+            if (dot(exitRay,exitRay)<0.001) exitRay = reflect(ray,exitNormal);
+            vec3 absorption = exp(-vec3(1.15,0.32,0.09)*travel);
+            vec3 transmitted = environment(exitRay)*absorption;
             vec3 reflected = environment(reflect(-v,n));
-            
+
             vec3 p = normalize(vSurface);
             float t = uTime;
             float wave = sin(9.0*p.y+4.0*sin(5.0*p.x+t)-t*2.0);
             float ripple = sin(18.0*p.z+6.0*p.x-t*3.0);
             float energy = clamp(uAmplitude+dot(uBands,vec3(0.2)),0.0,1.0);
-            vec3 opticalNormal = normalize(n+0.08*uActivity*vec3(wave,ripple,wave*ripple));
-            vec3 flow = environment(refract(-v,opticalNormal,1.0/1.333));
-            float depth = 2.0 * max(dot(n,v),0.0);
-            vec3 transmission = exp(-vec3(0.95,0.30,0.08)*depth);
-            flow *= transmission;
             float filament = pow(0.5+0.5*sin(wave*3.0+ripple),6.0);
-            vec3 color = mix(flow*0.65+uTint*(0.12+0.35*filament*uActivity), reflected, f);
+            vec3 color = mix(transmitted*0.7+uTint*(0.12+0.35*filament*uActivity), reflected, f);
             color += uStateColor*(0.12+0.65*f)*(0.35+0.65*uActivity);
             color += uTint*filament*energy*0.5*uActivity;
             // Intersecting internal wavefronts approximate focused liquid caustics.
