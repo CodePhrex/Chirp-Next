@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'app/**'
+      - 'scripts/android-runtime-smoke.sh'
       - '.github/workflows/android-runtime-qa.yml'
 permissions:
   contents: read
