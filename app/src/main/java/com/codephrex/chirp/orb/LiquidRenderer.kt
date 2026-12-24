@@ -14,7 +14,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
                      val mid: Float = 0f, val high: Float = 0f)
     @Volatile var audio = Audio()
     @Volatile var visualState = OrbState.IDLE
-    private var localPreview = false
+    private var eyeZ = 4.5f
     @Volatile var previewActive = false
     private var program = 0
     private val buffers = IntArray(2)
@@ -100,7 +100,8 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         val aspect = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
         val scale = maxOf(1f, 1f / aspect)
         Matrix.perspectiveM(projection, 0, 40f, aspect, 0.1f, 30f)
-        Matrix.setLookAtM(view, 0, 0f, 0f, 4.5f * scale, 0f, 0f, 0f, 0f, 1f, 0f)
+        eyeZ = 4.5f * scale
+        Matrix.setLookAtM(view, 0, 0f, 0f, eyeZ, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(mvp, 0, projection, 0, view, 0)
     }
 
@@ -120,8 +121,7 @@ internal class LiquidRenderer(private val onFailure: (String) -> Unit) : GLSurfa
         GL.glUniform1f(uniforms.getValue("uTime"), motionTime)
         GL.glUniform1f(uniforms.getValue("uAmplitude"), normalized(frame.amplitude) * motion.audioGain)
         GL.glUniform3f(uniforms.getValue("uBands"), normalized(frame.low) * motion.audioGain, normalized(frame.mid) * motion.audioGain, normalized(frame.high) * motion.audioGain)
-        GL.glUniform3f(uniforms.getValue("uEye"), 0f, 0f, 4.5f)
-        localPreview = previewActive
+        GL.glUniform3f(uniforms.getValue("uEye"), 0f, 0f, eyeZ)
         val tint = OrbPalette.tint(state)
         GL.glUniform3f(uniforms.getValue("uTint"), tint.r, tint.g, tint.b)
         GL.glBindVertexArray(vao[0])
