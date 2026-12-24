@@ -33,13 +33,14 @@ class MainActivity : ComponentActivity() {
     private val haptics by lazy { AndroidOrbHaptics(applicationContext) }
     private val preferences by lazy { getSharedPreferences("orb_preferences", MODE_PRIVATE) }
     private var hapticsEnabled by mutableStateOf(true)
+    private var hapticIntensity by mutableStateOf(70)
     private var feedbackState = OrbState.IDLE
 
     private fun feedback(next: OrbState) {
         val previous = feedbackState
         feedbackState = next
         renderer?.visualState = next
-        haptics.transition(previous, next, resumed && hapticsEnabled)
+        haptics.transition(previous, next, resumed && hapticsEnabled, hapticIntensity)
     }
 
     private var held by mutableStateOf(false)
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hapticsEnabled = preferences.getBoolean("haptics_enabled", true)
+        hapticIntensity = preferences.getInt("haptic_intensity", 70).coerceIn(1, 100)
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val supported = manager.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
         setContent {
@@ -121,11 +123,20 @@ class MainActivity : ComponentActivity() {
                         Text("Orb vibration", modifier = Modifier.weight(1f))
                         Switch(checked = hapticsEnabled, onCheckedChange = {
                             hapticsEnabled = it
-                            // The next pulse reads this switch; never leave a transition pulse running.
-                            if (!it) haptics.cancel()
                             preferences.edit().putBoolean("haptics_enabled", it).apply()
+                            if (!it) haptics.cancel()
                         })
                     }
+                    Text("Vibration intensity: $hapticIntensity% (supported hardware)", modifier = Modifier.padding(horizontal = 16.dp))
+                    Slider(value = hapticIntensity.toFloat(), onValueChange = {
+                        hapticIntensity = it.toInt().coerceIn(1, 100)
+                    }, onValueChangeFinished = {
+                        preferences.edit().putInt("haptic_intensity", hapticIntensity).apply()
+                    }, valueRange = 1f..100f, enabled = hapticsEnabled,
+                        modifier = Modifier.padding(horizontal = 16.dp))
+                    Text("Only devices with amplitude control honour this; others pulse at their fixed strength.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp))
                     if (!supported) {
                         Text("OpenGL ES 3.0 is required for this preview.")
                     } else {
